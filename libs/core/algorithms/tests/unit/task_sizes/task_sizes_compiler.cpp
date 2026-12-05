@@ -6,7 +6,7 @@
 
 // Checks the run times the compiler estimates for the functions that the
 // algorithms and hpx::post run without a size or a time. The test is built
-// with HPX_COMPILER_TASK_TIMES, and task_sizes_compiler_query.cpp stands for
+// with HPX_COMPILER_ANNOTATIONS, and task_sizes_compiler_query.cpp stands for
 // the compiler's pass plugin: it estimates every function at 0.5 ns. A body
 // without a size then runs a loop as timed_task(body, 0.5 ns) would (see
 // task_sizes_timed.cpp), a generic body as well, while a size or a time
@@ -37,7 +37,7 @@ using hpx::threads::task_size;
 
 namespace {
 
-#if defined(HPX_HAVE_COMPILER_TASK_TIMES)
+#if defined(HPX_HAVE_COMPILER_ANNOTATIONS)
     constexpr bool estimated = true;
 #else
     constexpr bool estimated = false;

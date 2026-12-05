@@ -30,7 +30,7 @@ foreach(test ${tests})
   )
 endforeach()
 
-# The run times the compiler estimates (HPX_COMPILER_TASK_TIMES), with the
+# The run times the compiler estimates (HPX_COMPILER_ANNOTATIONS), with the
 # plugin's query replaced by task_sizes_compiler_query.cpp
 set(sources task_sizes_compiler.cpp task_sizes_compiler_query.cpp)
 
@@ -44,7 +44,7 @@ add_hpx_executable(
   FOLDER "Tests/Unit/Modules/Core/Algorithms/TaskSizes"
 )
 target_compile_definitions(
-  task_sizes_compiler_test PRIVATE HPX_COMPILER_TASK_TIMES
+  task_sizes_compiler_test PRIVATE HPX_COMPILER_ANNOTATIONS
 )
 
 add_hpx_unit_test(
