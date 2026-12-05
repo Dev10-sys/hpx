@@ -62,6 +62,26 @@ namespace hpx::parallel::detail {
         }
     }
 
+    // The function an algorithm gives its partitioner, iteration, which calls
+    // f with arguments of the types Args. The traits of such a function pass
+    // the size and the time of f on, but they don't know Args, so that the
+    // compiler can't be asked through them: with HPX_COMPILER_ANNOTATIONS,
+    // iteration gets the size of a call of f with Args (see
+    // task_size_of_call). f is read before iteration is moved.
+    template <typename... Args, typename Iteration, typename F>
+    [[nodiscard]] constexpr auto with_task_size_of_call(
+        Iteration&& iteration, [[maybe_unused]] F const& f)
+    {
+#if defined(HPX_HAVE_COMPILER_ANNOTATIONS)
+        hpx::threads::task_size_and_time const size =
+            task_size_of_call<Args...>(f);
+        return hpx::threads::detail::with_task_size(
+            HPX_FORWARD(Iteration, iteration), size);
+#else
+        return std::decay_t<Iteration>(HPX_FORWARD(Iteration, iteration));
+#endif
+    }
+
     // The bytes of an element of Iter, 0 if it isn't of a builtin type or
     // if Iter is void (no element written). A class template, so that
     // std::iter_value_t is named only for the iterators it is defined for.

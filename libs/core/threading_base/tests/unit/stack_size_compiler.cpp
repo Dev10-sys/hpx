@@ -78,10 +78,10 @@ namespace {
         HPX_TEST(stack_size_for(thread_stacksize::default_,
                      hpx::threads::no_stack(f)) == thread_stacksize::nostack);
 
-        // a task size alone is no stack size
-        HPX_TEST(stack_size_for(
-                     thread_stacksize::default_, hpx::threads::nano_task(f)) ==
-            proven_or(thread_stacksize::default_));
+        // a task size is no stack size, and the call operator of the wrapper
+        // is a template, which isn't asked about without arguments
+        HPX_TEST(stack_size_for(thread_stacksize::default_,
+                     hpx::threads::nano_task(f)) == thread_stacksize::default_);
     }
 
     void test_generic_functions()
