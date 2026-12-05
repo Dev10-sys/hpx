@@ -272,13 +272,14 @@ namespace hpx::threads::detail {
     constexpr size_of_function<std::decay_t<F>> with_task_size_of(
         F&& f, Sized const& sized)
     {
-        task_size const size =
-            traits::get_task_size_for<Sized, Args...>::call(sized);
-        hpx::chrono::picoseconds const time =
-            traits::get_task_time<Sized>::call(sized);
-        std::size_t const bytes = traits::get_task_bytes<Sized>::call(sized);
-        float const factor = traits::get_task_bytes_factor<Sized>::call(sized);
-        return {HPX_FORWARD(F, f), size, time, bytes, factor};
+        task_size_and_time const given =
+            traits::detail::with_compiler_task_time<Sized, Args...>(
+                {traits::get_task_size_for<Sized, Args...>::call(sized),
+                    traits::get_task_time<Sized>::call(sized),
+                    traits::get_task_bytes<Sized>::call(sized),
+                    traits::get_task_bytes_factor<Sized>::call(sized)});
+        return {HPX_FORWARD(F, f), given.size, given.time, given.bytes,
+            given.factor};
     }
 
     // Returns f with the given size, for instance a size read from a
@@ -308,7 +309,9 @@ namespace hpx::threads::detail {
     constexpr void set_task_size(
         thread_schedule_hint& hint, F const& f) noexcept
     {
-        hint.task_size(traits::get_task_size<F>::call(f));
+        hint.task_size(traits::detail::with_compiler_task_time<F>(
+            {traits::get_task_size<F>::call(f)})
+                .size);
     }
 }    // namespace hpx::threads::detail
 

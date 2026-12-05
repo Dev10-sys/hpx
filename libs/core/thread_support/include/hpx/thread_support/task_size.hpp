@@ -15,10 +15,31 @@
 #include <functional>
 #include <initializer_list>
 #include <type_traits>
+#include <utility>
 
 #if defined(HPX_HAVE_CXX26_REFLECTION) &&                                      \
     defined(HPX_HAVE_CXX26_REFLECTION_ANNOTATIONS)
 #include <meta>
+#endif
+
+// A program compiled by Clang with a pass plugin that estimates run times
+// (for instance hpx_task_size of https://github.com/Dev10-sys/hpx-llvm-plugins)
+// defines HPX_COMPILER_TASK_TIMES to give the functions it runs without a
+// size or a time the run time the compiler estimates for them (see
+// traits::detail::with_compiler_task_time). Such plugins can only be loaded
+// by a Clang that uses the GNU or Apple ABI, not by clang-cl.
+#if defined(HPX_COMPILER_TASK_TIMES) && defined(__clang__) && !defined(_MSC_VER)
+#define HPX_HAVE_COMPILER_TASK_TIMES
+
+// The query the plugin replaces: the run time of one call of the given probe
+// in picoseconds, zero if there is no estimate. This definition is what runs
+// if the plugin is not loaded. It is weak so that the optimizer can't look
+// into it and fold the queries to zero before the plugin sees them.
+extern "C" __attribute__((weak)) std::int64_t hpx_task_time_ps_v1(
+    void (*)()) noexcept
+{
+    return 0;
+}
 #endif
 
 namespace hpx::threads {
@@ -598,4 +619,166 @@ namespace hpx::traits {
     HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION(greater_equal);
 
 #undef HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Run times estimated by the compiler (see HPX_COMPILER_TASK_TIMES above)
+    namespace detail {
+
+        // What the compiler estimates: one call of f with arguments of the
+        // types Args. It returns the result, so that the optimizer keeps the
+        // work that produces it. It is never called.
+        template <typename F, typename... Args>
+        decltype(auto) task_time_probe(F f, Args... args)
+        {
+            return std::invoke(HPX_FORWARD(F, f), HPX_FORWARD(Args, args)...);
+        }
+
+        // The run time the compiler estimated for a call of an F with
+        // arguments of the types Args, zero if there is none.
+        template <typename F, typename... Args>
+        [[nodiscard]] hpx::chrono::picoseconds compiler_task_time_for() noexcept
+        {
+#if defined(HPX_HAVE_COMPILER_TASK_TIMES)
+            if constexpr (std::is_invocable_v<F&, Args...>)
+            {
+                return hpx::chrono::picoseconds(
+                    hpx_task_time_ps_v1(reinterpret_cast<void (*)()>(
+                        &task_time_probe<F&, Args...>)));
+            }
+            else if constexpr (std::is_invocable_v<F const&, Args...>)
+            {
+                return hpx::chrono::picoseconds(
+                    hpx_task_time_ps_v1(reinterpret_cast<void (*)()>(
+                        &task_time_probe<F const&, Args...>)));
+            }
+            else
+#endif
+            {
+                return hpx::chrono::picoseconds(0);
+            }
+        }
+
+        // The parameters of the only call operator of F, for a run time read
+        // without the types of the arguments. Overloaded and generic call
+        // operators have none, so that they are never instantiated here.
+        template <typename... Params>
+        struct call_parameter_list
+        {
+        };
+
+        template <typename F>
+        struct call_operator_parameters
+        {
+        };
+
+        template <typename R, typename... Ps>
+        struct call_operator_parameters<R (*)(Ps...)>
+        {
+            using type = call_parameter_list<Ps...>;
+        };
+
+        template <typename R, typename... Ps>
+        struct call_operator_parameters<R (*)(Ps...) noexcept>
+        {
+            using type = call_parameter_list<Ps...>;
+        };
+
+        template <typename R, typename C, typename... Ps>
+        struct call_operator_parameters<R (C::*)(Ps...)>
+        {
+            using type = call_parameter_list<Ps...>;
+        };
+
+        template <typename R, typename C, typename... Ps>
+        struct call_operator_parameters<R (C::*)(Ps...) noexcept>
+        {
+            using type = call_parameter_list<Ps...>;
+        };
+
+        template <typename R, typename C, typename... Ps>
+        struct call_operator_parameters<R (C::*)(Ps...) const>
+        {
+            using type = call_parameter_list<Ps...>;
+        };
+
+        template <typename R, typename C, typename... Ps>
+        struct call_operator_parameters<R (C::*)(Ps...) const noexcept>
+        {
+            using type = call_parameter_list<Ps...>;
+        };
+
+        template <typename F>
+            requires(std::is_class_v<F> && requires { &F::operator(); })
+        struct call_operator_parameters<F>
+          : call_operator_parameters<decltype(&F::operator())>
+        {
+        };
+
+        template <typename F, typename List>
+        struct compiler_task_time_with;
+
+        template <typename F, typename... Ps>
+        struct compiler_task_time_with<F, call_parameter_list<Ps...>>
+        {
+            [[nodiscard]] static hpx::chrono::picoseconds call() noexcept
+            {
+                return compiler_task_time_for<F, Ps...>();
+            }
+        };
+
+        // The run time the compiler estimated for a call of an F with
+        // arguments of the types Args or, if none are given, with the
+        // parameters of its only call operator.
+        template <typename F, typename... Args>
+        [[nodiscard]] hpx::chrono::picoseconds compiler_task_time() noexcept
+        {
+            if constexpr (sizeof...(Args) != 0)
+            {
+                return compiler_task_time_for<F, Args...>();
+            }
+            else if constexpr (requires {
+                                   typename call_operator_parameters<F>::type;
+                               })
+            {
+                return compiler_task_time_with<F,
+                    typename call_operator_parameters<F>::type>::call();
+            }
+            else
+            {
+                return hpx::chrono::picoseconds(0);
+            }
+        }
+
+        // The size and run time given for a call of an F with arguments of
+        // the types Args, or, if neither is given, the run time the compiler
+        // estimated for it and its size. A size or a time given by the user
+        // always wins over the estimate, and the library's operations on
+        // builtin elements keep the time of the bytes they access.
+        HPX_CXX_CORE_EXPORT template <typename F, typename... Args>
+        [[nodiscard]] constexpr threads::task_size_and_time
+        with_compiler_task_time(
+            threads::task_size_and_time const given) noexcept
+        {
+#if defined(HPX_HAVE_COMPILER_TASK_TIMES)
+            using function = std::remove_cvref_t<F>;
+            if constexpr (!is_transparent_builtin_operation<function>::value &&
+                !is_typed_builtin_operation<function>::value &&
+                !is_memory_bound_builtin_operation<function>::value)
+            {
+                if (!std::is_constant_evaluated() &&
+                    given.size == threads::task_size::unknown &&
+                    given.time.count() == 0 && given.bytes == 0)
+                {
+                    hpx::chrono::picoseconds const time =
+                        compiler_task_time<function, Args...>();
+                    if (time.count() > 0)
+                    {
+                        return {threads::task_size_of_duration(time), time};
+                    }
+                }
+            }
+#endif
+            return given;
+        }
+    }    // namespace detail
 }    // namespace hpx::traits

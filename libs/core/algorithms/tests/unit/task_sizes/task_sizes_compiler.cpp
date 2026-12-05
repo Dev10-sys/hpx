@@ -1,0 +1,259 @@
+//  Copyright (c) 2026 Dev10-sys
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// Checks the run times the compiler estimates for the functions that the
+// algorithms and hpx::post run without a size or a time. The test is built
+// with HPX_COMPILER_TASK_TIMES, and task_sizes_compiler_query.cpp stands for
+// the compiler's pass plugin: it estimates every function at 0.5 ns. A body
+// without a size then runs a loop as timed_task(body, 0.5 ns) would (see
+// task_sizes_timed.cpp), a generic body as well, while a size or a time
+// given by the user and the time of the bytes of a builtin operation win
+// over the estimate. Built by a compiler that can't load such a plugin, the
+// estimates are not queried and the sizes stay unknown.
+//
+// The test runs on 4 worker threads, with a minimal chunk time of 1 us and
+// one chunk per core: a core is given 1000 nano iterations, 2000 of 0.5 ns.
+
+#include <hpx/algorithm.hpp>
+#include <hpx/execution.hpp>
+#include <hpx/init.hpp>
+#include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading_base.hpp>
+#include <hpx/modules/timing.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <functional>
+#include <type_traits>
+#include <vector>
+
+using namespace std::chrono_literals;
+using hpx::chrono::picoseconds;
+using hpx::threads::task_size;
+
+namespace {
+
+#if defined(HPX_HAVE_COMPILER_TASK_TIMES)
+    constexpr bool estimated = true;
+#else
+    constexpr bool estimated = false;
+#endif
+
+    // what task_sizes_compiler_query.cpp gives every function, if queried
+    constexpr picoseconds estimate = picoseconds(estimated ? 500 : 0);
+    constexpr task_size estimated_size =
+        estimated ? task_size::nano : task_size::unknown;
+
+    auto const increment = [](double& d) { d += 1.0; };
+    auto const generic_increment = [](auto& d) { d += 1.0; };
+
+    // The sizes the algorithms read for a call of their function
+    void test_calls()
+    {
+        namespace pd = hpx::parallel::detail;
+
+        hpx::threads::task_size_and_time const call =
+            pd::task_size_of_call<double&>(increment);
+        HPX_TEST(call.size == estimated_size);
+        HPX_TEST_EQ(call.time, estimate);
+
+        // a generic function is estimated for the types the algorithm
+        // calls it with
+        hpx::threads::task_size_and_time const generic_call =
+            pd::task_size_of_call<double&>(generic_increment);
+        HPX_TEST(generic_call.size == estimated_size);
+        HPX_TEST_EQ(generic_call.time, estimate);
+
+        // an element passed through a projection has no type to estimate a
+        // call with, which must not instantiate the generic function
+        hpx::threads::task_size_and_time const projected =
+            pd::task_size_of_call<pd::unknown_task_size_argument>(
+                generic_increment);
+        HPX_TEST(projected.size == task_size::unknown);
+        HPX_TEST_EQ(projected.time.count(), 0);
+
+        // a size or a time given by the user wins over the estimate
+        HPX_TEST(
+            pd::task_size_of_call<double&>(hpx::large_task(increment)).size ==
+            task_size::large);
+        HPX_TEST_EQ(pd::task_size_of_call<double&>(hpx::large_task(increment))
+                        .time.count(),
+            0);
+        HPX_TEST_EQ(pd::task_size_of_call<double&>(
+                        hpx::timed_task(increment, picoseconds(250)))
+                        .time,
+            picoseconds(250));
+
+        // a builtin operation keeps the time HPX gives its bytes
+        hpx::threads::task_size_and_time const plus =
+            pd::task_size_of_call<double, double>(std::plus<>());
+        HPX_TEST(plus.size == task_size::nano);
+        HPX_TEST_EQ(plus.time.count(), 0);
+    }
+
+    // The size hpx::post stores in the hint of the thread
+    void test_hints()
+    {
+        hpx::threads::thread_schedule_hint hint;
+        hpx::threads::detail::set_task_size(hint, [] { return 6 * 7; });
+        HPX_TEST(hint.task_size() == estimated_size);
+
+        // a size given by the user wins
+        hpx::threads::detail::set_task_size(
+            hint, hpx::large_task([] { return 6 * 7; }));
+        HPX_TEST(hint.task_size() == task_size::large);
+
+        // without arguments, a generic function has no call operator to
+        // estimate, which must not be instantiated either
+        hpx::threads::detail::set_task_size(hint, [](auto&&... ts) {
+            static_assert(sizeof...(ts) != 0, "not called without arguments");
+        });
+        HPX_TEST(hint.task_size() == task_size::unknown);
+    }
+
+    struct recorded
+    {
+        std::size_t cores = 0;
+        std::size_t chunk_size = 0;
+    };
+
+    struct recording_parameters
+      : hpx::execution::experimental::task_size_chunk_size
+    {
+        explicit recording_parameters(recorded* out) noexcept
+          : task_size_chunk_size(1us, 1)
+          , out_(out)
+        {
+        }
+
+        template <typename Executor>
+        void collect_execution_parameters(Executor&&, std::size_t,
+            std::size_t const cores, std::size_t,
+            std::size_t const chunk_size) const noexcept
+        {
+            out_->cores = cores;
+            out_->chunk_size = chunk_size;
+        }
+
+        recorded* out_;
+    };
+}    // namespace
+
+template <>
+struct hpx::execution::experimental::is_executor_parameters<
+    recording_parameters> : std::true_type
+{
+};
+
+namespace {
+
+    constexpr std::size_t count = 4000;
+
+    // The split of the loop for the given cores (on 4 workers) and the
+    // minimal iterations of a chunk (1 us of them), on the workers this run
+    // has: a CI runner may give the test fewer than 4.
+    template <typename Run>
+    void check_split(
+        Run&& run, std::size_t const cores, std::size_t const min_iterations)
+    {
+        recorded result;
+        auto policy = hpx::execution::par.with(recording_parameters(&result));
+        run(policy);
+
+        std::size_t const available = (std::max) (std::size_t(1),
+            hpx::execution::experimental::processing_units_count(
+                hpx::execution::parallel_executor()));
+        std::size_t const expected_cores = (std::min) (cores, available);
+        std::size_t const expected_chunk = expected_cores <= 1 ?
+            count :
+            (std::max) ((count + expected_cores - 1) / expected_cores,
+                min_iterations);
+
+        HPX_TEST_EQ(result.cores, expected_cores);
+        HPX_TEST_EQ(result.chunk_size, expected_chunk);
+    }
+
+    // The chunks of loops whose bodies have no size: 0.5 ns, two cores of
+    // 2000 iterations
+    void test_loops()
+    {
+        std::vector<double> v(count, 0.0);
+
+        check_split(
+            [&](auto& policy) {
+                hpx::for_each(policy, v.begin(), v.end(), increment);
+            },
+            2, 2000);
+        check_split(
+            [&](auto& policy) {
+                hpx::for_each(policy, v.begin(), v.end(), generic_increment);
+            },
+            2, 2000);
+        check_split(
+            [&](auto& policy) {
+                hpx::transform(policy, v.begin(), v.end(), v.begin(),
+                    [](double d) { return d + 1.0; });
+            },
+            2, 2000);
+        check_split(
+            [&](auto& policy) {
+                hpx::experimental::for_loop(policy, std::size_t(0), v.size(),
+                    [&v](std::size_t i) { v[i] += 1.0; });
+            },
+            2, 2000);
+        HPX_TEST(
+            std::all_of(v.begin(), v.end(), [](double d) { return d == 4.0; }));
+
+        // the user's size and time win: a nano body takes 4 cores of 1000,
+        // one of 0.25 ns a single core
+        check_split(
+            [&](auto& policy) {
+                hpx::for_each(
+                    policy, v.begin(), v.end(), hpx::nano_task(increment));
+            },
+            4, 1000);
+        check_split(
+            [&](auto& policy) {
+                hpx::for_each(policy, v.begin(), v.end(),
+                    hpx::timed_task(increment, picoseconds(250)));
+            },
+            1, count);
+
+        // a builtin operation keeps the time of its bytes: adding two doubles
+        // into a third moves 24 bytes, 0.75 ns at 16 bytes per ns, three
+        // cores of 1334 iterations
+        std::vector<double> a(count, 1.0), b(count, 2.0), c(count, 0.0);
+        check_split(
+            [&](auto& policy) {
+                hpx::transform(policy, a.begin(), a.end(), b.begin(), c.begin(),
+                    std::plus<>());
+            },
+            3, 1334);
+        HPX_TEST_EQ(c[count - 1], 3.0);
+    }
+
+    int hpx_main(int, char**)
+    {
+        // the time of the bytes of builtin operations at copy_bytes_per_ns
+        // for every footprint, whatever the caches (see task_sizes_timed.cpp)
+        hpx::execution::experimental::detail::set_memory_rates({});
+
+        test_calls();
+        test_hints();
+        if constexpr (estimated)
+        {
+            test_loops();
+        }
+        return hpx::local::finalize();
+    }
+}    // namespace
+
+int main(int argc, char* argv[])
+{
+    HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv), 0);
+    return hpx::util::report_errors();
+}

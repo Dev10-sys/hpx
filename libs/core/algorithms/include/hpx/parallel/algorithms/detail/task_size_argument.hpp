@@ -35,16 +35,31 @@ namespace hpx::parallel::detail {
             std::iter_reference_t<Iter>, unknown_task_size_argument>;
 
     // The size of a call of f with arguments of the types Args, with its run
-    // time if f gives one (see hpx::timed_task), to be read before f is moved
-    // into the function that calls it.
+    // time if f gives one (see hpx::timed_task) or if the compiler estimated
+    // one (see HPX_COMPILER_TASK_TIMES), to be read before f is moved into the
+    // function that calls it. An argument passed through a projection has no
+    // type that f could be estimated with.
     HPX_CXX_CORE_EXPORT template <typename... Args, typename F>
     [[nodiscard]] constexpr hpx::threads::task_size_and_time task_size_of_call(
         F const& f) noexcept
     {
-        return {hpx::traits::get_task_size_for<F, Args...>::call(f),
+        hpx::threads::task_size_and_time const given = {
+            hpx::traits::get_task_size_for<F, Args...>::call(f),
             hpx::traits::get_task_time<F>::call(f),
             hpx::traits::get_task_bytes<F>::call(f),
             hpx::traits::get_task_bytes_factor<F>::call(f)};
+
+        if constexpr ((std::is_same_v<std::decay_t<Args>,
+                           unknown_task_size_argument> ||
+                          ...))
+        {
+            return given;
+        }
+        else
+        {
+            return hpx::traits::detail::with_compiler_task_time<F, Args...>(
+                given);
+        }
     }
 
     // The bytes of an element of Iter, 0 if it isn't of a builtin type or
