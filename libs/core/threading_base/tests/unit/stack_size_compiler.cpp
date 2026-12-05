@@ -12,10 +12,19 @@
 // stack would be used, while a stack size of the function and a larger stack
 // asked for by the caller win. Built by a compiler that can't load such a
 // plugin, nothing is proven and the stack sizes stay as they are.
+//
+// A thread created with the stack size set_stack_size gives runs the
+// function, as it will once HPX reads the stack size of a function where it
+// reads its task size today.
 
+#include <hpx/execution.hpp>
+#include <hpx/functional.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/thread.hpp>
+
+#include <atomic>
 
 using hpx::threads::thread_stacksize;
 
@@ -84,6 +93,36 @@ namespace {
                      hpx::threads::nano_task(f)) == thread_stacksize::default_);
     }
 
+    void test_deferred_calls()
+    {
+        // hpx::async binds the arguments of the function in a deferred
+        // call, whose call operator takes none
+        auto const g = [](int i) { return 6 * i; };
+        HPX_TEST(stack_size_for(thread_stacksize::default_,
+                     hpx::util::deferred_call(g, 7)) ==
+            proven_or(thread_stacksize::default_));
+    }
+
+    void test_threads()
+    {
+        std::atomic<int> result(0);
+        auto const f = [&result] {
+            result.store(42, std::memory_order_release);
+        };
+        thread_stacksize const stack_size =
+            stack_size_for(thread_stacksize::default_, f);
+        HPX_TEST(stack_size == proven_or(thread_stacksize::default_));
+
+        hpx::post(hpx::execution::experimental::with_stacksize(
+                      hpx::execution::parallel_executor(), stack_size),
+            f);
+        while (result.load(std::memory_order_acquire) != 42)
+        {
+            hpx::this_thread::yield();
+        }
+        HPX_TEST_EQ(result.load(), 42);
+    }
+
     void test_generic_functions()
     {
         // without arguments, a generic function has no call operator to ask
@@ -100,6 +139,8 @@ namespace {
         test_default_stacks();
         test_larger_stacks_are_kept();
         test_stack_sizes_of_the_user_win();
+        test_deferred_calls();
+        test_threads();
         test_generic_functions();
         return hpx::local::finalize();
     }
