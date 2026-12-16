@@ -213,9 +213,10 @@ namespace hpx::threads::detail {
 
     // Replace stack_size with the stack size of f if f has one. The stack size
     // of a function wins over the one of a launch policy, an executor or
-    // thread_init_data, which a function without a stack size keeps. f is
-    // read before it is moved into the thread that runs it, as for
-    // set_task_size.
+    // thread_init_data, which a function without a stack size keeps, unless
+    // the compiler proved that f never suspends (see
+    // traits::detail::with_compiler_stack_size). f is read before it is moved
+    // into the thread that runs it, as for set_task_size.
     HPX_CXX_CORE_EXPORT template <typename F>
     constexpr void set_stack_size(
         thread_stacksize& stack_size, F const& f) noexcept
@@ -224,6 +225,11 @@ namespace hpx::threads::detail {
             s != thread_stacksize::unknown)
         {
             stack_size = s;
+        }
+        else
+        {
+            stack_size =
+                traits::detail::with_compiler_stack_size<F>(stack_size);
         }
     }
 }    // namespace hpx::threads::detail

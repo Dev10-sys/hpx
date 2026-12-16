@@ -30,3 +30,24 @@ foreach(test ${tests})
     "modules.algorithms.task_sizes" ${test} ${${test}_PARAMETERS}
   )
 endforeach()
+
+# The run times the compiler estimates (HPX_COMPILER_ANNOTATIONS), with the
+# plugin's query replaced by task_sizes_compiler_query.cpp
+set(sources task_sizes_compiler.cpp task_sizes_compiler_query.cpp)
+
+source_group("Source Files" FILES ${sources})
+
+add_hpx_executable(
+  task_sizes_compiler_test INTERNAL_FLAGS
+  SOURCES ${sources}
+  EXCLUDE_FROM_ALL
+  HPX_PREFIX ${HPX_BUILD_PREFIX}
+  FOLDER "Tests/Unit/Modules/Core/Algorithms/TaskSizes"
+)
+target_compile_definitions(
+  task_sizes_compiler_test PRIVATE HPX_COMPILER_ANNOTATIONS
+)
+
+add_hpx_unit_test(
+  "modules.algorithms.task_sizes" task_sizes_compiler THREADS_PER_LOCALITY 4
+)
