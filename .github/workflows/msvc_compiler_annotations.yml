@@ -1,0 +1,64 @@
+# Copyright (c) 2026 Dev10-sys
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+# Builds the headers and the tests the change to the task sizes and the stack
+# sizes touches with MSVC, with warnings as errors, as the Windows CI of a
+# pull request does. MSVC never asks the compiler, so this checks the code
+# without HPX_HAVE_COMPILER_ANNOTATIONS.
+
+name: Windows CI (Release, VS2022, compiler annotations)
+
+on:
+  push:
+    branches:
+      - compiler-annotations-msvc
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 300
+
+    steps:
+    - uses: actions/checkout@v7
+    - uses: lukka/get-cmake@v4.5.1
+
+    - name: Install dependencies
+      uses: ./.github/actions/setup-vcpkg
+    - name: Configure
+      shell: bash
+      run: |
+          cmake . -Bbuild -G'Visual Studio 17 2022' \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_TOOLCHAIN_FILE='C:/projects/vcpkg/scripts/buildsystems/vcpkg.cmake' \
+              -DHPX_WITH_FETCH_ASIO=ON \
+              -DHPX_WITH_ASIO_TAG=asio-1-34-2 \
+              -DHPX_WITH_EXAMPLES=OFF \
+              -DHPX_WITH_TESTS=ON \
+              -DHPX_WITH_TESTS_UNIT=ON \
+              -DHPX_WITH_TESTS_HEADERS=ON \
+              -DHPX_WITH_TESTS_EXAMPLES=OFF \
+              -DHPX_WITH_DEPRECATION_WARNINGS=OFF \
+              -DHPX_WITH_COMPILER_WARNINGS_AS_ERRORS=ON \
+              -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=4
+    - name: Build
+      shell: bash
+      run: |
+          cmake --build build --config Release \
+          --target tests.headers.modules.thread_support \
+          --target tests.headers.modules.threading_base \
+          --target task_sizes_compiler_test stack_size_compiler_test \
+          --target task_sizes_timed_test task_sizes_multi_call_test \
+          --target sized_function_test stack_sized_function_test \
+          --target timed_function_test underlying_function_test \
+          --target for_each_test for_loop_test \
+          -- -maxcpucount:2 -verbosity:minimal -nologo
+    - name: Test
+      run: |
+          cd build
+          ctest `
+            --output-on-failure `
+            --build-config Release `
+            --tests-regex '\.(task_sizes_compiler|stack_size_compiler|task_sizes_timed|task_sizes_multi_call|sized_function|stack_sized_function|timed_function|underlying_function|for_each|for_loop)$'
