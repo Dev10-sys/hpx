@@ -854,7 +854,10 @@ namespace hpx::traits {
                         compiler_task_time_ps<function, Args...>());
                     if (time.count() > 0)
                     {
-                        return {threads::task_size_of_duration(time), time};
+                        threads::task_size_and_time estimated = given;
+                        estimated.size = threads::task_size_of_duration(time);
+                        estimated.time = time;
+                        return estimated;
                     }
                 }
             }

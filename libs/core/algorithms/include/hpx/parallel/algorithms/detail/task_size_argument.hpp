@@ -71,7 +71,8 @@ namespace hpx::parallel::detail {
     // compiler can't be asked through them: with HPX_COMPILER_ANNOTATIONS,
     // iteration gets the size of a call of f with Args (see
     // task_size_of_call). f is read before iteration is moved.
-    template <typename... Args, typename Iteration, typename F>
+    HPX_CXX_CORE_EXPORT template <typename... Args, typename Iteration,
+        typename F>
     [[nodiscard]] constexpr auto with_task_size_of_call(
         Iteration&& iteration, [[maybe_unused]] F const& f)
     {
