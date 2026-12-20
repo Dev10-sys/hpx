@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2013-2014 Thomas Heller
 //  Copyright (c) 2007      Richard D Guidry Jr
 //  Copyright (c) 2011      Bryce Lelbach & Katelyn Kufahl
@@ -51,6 +51,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -178,7 +179,7 @@ namespace hpx::parcelset {
             // If we are in a stopped state, ignore some errors
             if (hpx::is_stopped_or_shutting_down())
             {
-                if (is_peer_gone_error(ec))
+                if (is_peer_gone_error(ec) || is_disconnected_error(ec))
                 {
                     return true;
                 }
@@ -197,6 +198,18 @@ namespace hpx::parcelset {
                 if (ec ==
                     ::asio::error::make_error_code(
                         ::asio::error::connection_reset))
+                {
+                    return true;
+                }
+
+                // A parcelport reports a destination it can't reach anymore
+                // (e.g. a connect to a locality that went away fails) as
+                // disconnected if node faults are tolerated. That locality
+                // may not be known as disconnected yet (see below): it may
+                // still be in the middle of being disconnected, or nobody
+                // has disconnected it so far. Either way, this is the fault
+                // the application asked to tolerate.
+                if (is_disconnected_error(ec))
                 {
                     return true;
                 }
@@ -264,7 +277,9 @@ namespace hpx::parcelset {
     }
 
     parcelhandler::parcelhandler(util::runtime_configuration const& cfg)
-      : tm_(nullptr)
+      : destinations_mtx_("parcelhandler::destinations_mtx")
+      , destinations_removed_(0)
+      , tm_(nullptr)
       , use_alternative_parcelports_(false)
       , enable_parcel_handling_(true)
       , handlers_mtx_("parcelhandler::handlers_mtx")
@@ -279,6 +294,11 @@ namespace hpx::parcelset {
       , is_networking_enabled_(false)
 #endif
     {
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // A runtime started again after an earlier one in this process left
+        // the other localities (hpx::disconnect) waits for its replies again.
+        detail::resume_outstanding_calls();
+#endif
         LPROGRESS_;
     }
 
@@ -316,13 +336,12 @@ namespace hpx::parcelset {
     std::shared_ptr<parcelport> parcelhandler::get_bootstrap_parcelport() const
     {
         std::string const cfgkey("hpx.parcel.bootstrap");
-        if (!pports_.empty())
+        std::string const type = get_config_entry(cfgkey, "tcp");
+        for (auto const& pp : pports_)
         {
-            auto const it =
-                pports_.find(get_priority(get_config_entry(cfgkey, "tcp")));
-            if (it != pports_.end() && it->first > 0)
+            if (pp.first > 0 && pp.second->type() == type)
             {
-                return it->second;
+                return pp.second;
             }
         }
 
@@ -384,7 +403,7 @@ namespace hpx::parcelset {
     void parcelhandler::initialize()
     {
         exception_list exceptions;
-        std::vector<int> failed_pps;
+        std::vector<pports_type::iterator> failed_pps;
 
         // initialize_agas has started the bootstrap parcelport already (it
         // failed there if there is none)
@@ -392,8 +411,10 @@ namespace hpx::parcelset {
             get_bootstrap_parcelport();
         bool bootstrap_failed = false;
 
-        for (pports_type::value_type& pp : pports_)
+        for (auto it = pports_.begin(); it != pports_.end(); ++it)
         {
+            auto& pp = *it;
+
             // protect against exceptions thrown by a parcelport during
             // initialization
             hpx::detail::try_catch_exception_ptr(
@@ -413,7 +434,7 @@ namespace hpx::parcelset {
                 },
                 [&](std::exception_ptr&& e) {
                     exceptions.add(HPX_MOVE(e));
-                    failed_pps.push_back(pp.first);
+                    failed_pps.push_back(it);
                     bootstrap_failed =
                         bootstrap_failed || pp.second == bootstrap;
                 });
@@ -469,18 +490,14 @@ namespace hpx::parcelset {
 
             // clean up parcelports that have failed initialization
             std::cerr << "the following parcelports will be disabled:\n";
-            for (int pp : failed_pps)
+            for (auto const it : failed_pps)
             {
-                auto it = pports_.find(pp);
-                if (it != pports_.end())
-                {
-                    std::cerr << "  " << it->second->type() << "\n";
-                    it->second->stop();
+                std::cerr << "  " << it->second->type() << "\n";
+                it->second->stop();
 
-                    // not while it is stopped, stop() joins its threads
-                    std::lock_guard<std::mutex> l(pports_mtx_);
-                    pports_.erase(it);
-                }
+                // not while it is stopped, stop() joins its threads
+                std::lock_guard<std::mutex> l(pports_mtx_);
+                pports_.erase(it);
             }
             std::cerr << "\n";
         }
@@ -534,22 +551,15 @@ namespace hpx::parcelset {
         return true;
     }
 
-    int parcelhandler::get_priority(std::string const& name) const
-    {
-        auto const it = priority_.find(name);
-        if (it == priority_.end())
-            return 0;
-        return it->second;
-    }
-
     parcelport* parcelhandler::find_parcelport(
         std::string const& type, error_code&) const
     {
-        int const priority = get_priority(type);
-        if (priority <= 0)
-            return nullptr;
-        HPX_ASSERT(pports_.contains(priority));
-        return pports_.find(priority)->second.get();    // -V783
+        for (auto const& [priority, pp] : pports_)
+        {
+            if (priority > 0 && pp->type() == type)
+                return pp.get();
+        }
+        return nullptr;
     }
 
     void parcelhandler::attach_parcelport(std::shared_ptr<parcelport> const& pp)
@@ -567,8 +577,7 @@ namespace hpx::parcelset {
         {
             priority = -priority;
         }
-        pports_[priority] = pp;
-        priority_[pp->type()] = priority;
+        pports_.emplace(priority, pp);
 
         // add the endpoint of the new parcelport
         HPX_ASSERT(pp->type() == pp->here().type());
@@ -625,9 +634,10 @@ namespace hpx::parcelset {
 
         for (auto const& endpoint : endpoints | std::views::values)
         {
-            for (auto const& pport : pports_ | std::views::values)
+            for (auto const& [idx, pport] : pports_)
             {
-                if (std::string(pport->type()) == endpoint.type())
+                // inactive parcelports have no connections
+                if (idx > 0 && std::string(pport->type()) == endpoint.type())
                 {
                     pport->remove_from_connection_cache(endpoint);
                 }
@@ -661,6 +671,14 @@ namespace hpx::parcelset {
         }
 
         agas::remove_resolved_locality(gid);
+
+        {
+            std::uint32_t const id = naming::get_locality_id_from_gid(gid);
+            std::lock_guard<mutex_type> l(destinations_mtx_);
+            destinations_.erase(
+                [id](auto const& entry) { return entry.first == id; });
+            ++destinations_removed_;
+        }
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT)
         // The locality may be gone without having sent the results of the
@@ -706,7 +724,7 @@ namespace hpx::parcelset {
         {
             std::unique_lock<mutex_type> l(handlers_mtx_, std::try_to_lock);
 
-            if (l.owns_lock())
+            if (l.owns_lock() && !handlers_.empty())
             {
                 using parcelset::policies::message_handler;
                 constexpr message_handler::flush_mode flush_mode =
@@ -806,15 +824,29 @@ namespace hpx::parcelset {
         return !locality_ids.empty();
     }
 
-    std::pair<std::shared_ptr<parcelport>, locality>
-    parcelhandler::find_appropriate_destination(
+    parcelhandler::destination_ptr parcelhandler::find_appropriate_destination(
         naming::gid_type const& dest_gid)
     {
+        std::uint32_t const id = naming::get_locality_id_from_gid(dest_gid);
+
+        // while this is false, only the bootstrap parcelport may be used
+        bool const use_alternative_parcelports = use_alternative_parcelports_;
+        std::uint64_t removed = 0;
+        if (use_alternative_parcelports)
+        {
+            destination_ptr destination;
+            std::lock_guard<mutex_type> l(destinations_mtx_);
+            if (destinations_.get_entry(id, destination))
+            {
+                return destination;
+            }
+            removed = destinations_removed_;
+        }
+
         endpoints_type const& dest_endpoints = agas::resolve_locality(dest_gid);
 
         // what the destination's endpoints can do, for the device conduit
-        detail::record_destination_capabilities(
-            naming::get_locality_id_from_gid(dest_gid), dest_endpoints);
+        detail::record_destination_capabilities(id, dest_endpoints);
 
         for (auto& [idx, pp] : pports_)
         {
@@ -822,9 +854,20 @@ namespace hpx::parcelset {
             {
                 if (locality const& dest =
                         find_endpoint(dest_endpoints, pp->type());
-                    dest && pp->can_connect(dest, use_alternative_parcelports_))
+                    dest && pp->can_connect(dest, use_alternative_parcelports))
                 {
-                    return std::make_pair(pp, dest);
+                    auto destination =
+                        std::make_shared<destination_type const>(pp, dest);
+                    if (use_alternative_parcelports)
+                    {
+                        // not if the locality may have been removed meanwhile
+                        std::lock_guard<mutex_type> l(destinations_mtx_);
+                        if (removed == destinations_removed_)
+                        {
+                            destinations_.insert(id, destination);
+                        }
+                    }
+                    return destination;
                 }
             }
         }
@@ -894,7 +937,8 @@ namespace hpx::parcelset {
     }    // namespace detail
 
     void parcelhandler::invoke_if_not_default_handler(
-        write_handler_type const& f, std::error_code const& ec, parcel const& p)
+        write_handler_type const& f, std::error_code const& ec, parcel const& p,
+        bool const handled)
     {
         using parcel_write_handler_function_type =
             void (*)(std::error_code const&, parcel const&);
@@ -903,6 +947,35 @@ namespace hpx::parcelset {
         if (target == nullptr || *target != &default_write_handler)
         {
             f(ec, p);
+            return;
+        }
+
+        // default_write_handler isn't run: the caller has already run the
+        // installed parcel write handler, which is what it would run first.
+        // Its other part, rethrowing an error that handler hasn't taken, would
+        // end the program, as this runs on a thread of the parcelport, and
+        // nobody waits for this parcel. Report such an error instead, so it
+        // isn't lost.
+        //
+        // 'ec' can report an error the installed handler has handled: a
+        // destination that went away is passed on as such in any case (see
+        // write_handler_error_code), for the handlers that wait for a reply.
+        // Only an error that wasn't handled is reported here.
+        if (ec && !handled)
+        {
+            // Write it to std::cerr, as an exception that isn't rethrown, with
+            // the same information default_write_handler would have thrown:
+            // the parcel logs are disabled by default, and this error would
+            // otherwise go unnoticed.
+            hpx::detail::report_exception_and_continue(
+                hpx::detail::get_exception(hpx::exception(ec),
+                    "parcelhandler::invoke_if_not_default_handler", __FILE__,
+                    __LINE__, parcelset::dump_parcel(p)));
+
+            LPT_(error).format(
+                "parcelhandler: sending a parcel failed, and the error wasn't "
+                "handled: {}, {}",
+                ec.message(), parcelset::dump_parcel(p));
         }
     }
 
@@ -959,7 +1032,7 @@ namespace hpx::parcelset {
                            parcelset::parcel const& pc) -> void {
             bool const handled = invoke_write_handler(ec, pc);
             invoke_if_not_default_handler(
-                f, write_handler_error_code(ec, handled), pc);
+                f, write_handler_error_code(ec, handled), pc, handled);
 
             LPT_(debug).format(
                 "parcelhandler::put_parcel: handled: {}", pc.parcel_id());
@@ -1044,10 +1117,9 @@ namespace hpx::parcelset {
         {
             // dispatch to the message handler which is associated with the
             // encapsulated action
-            using destination_pair =
-                std::pair<std::shared_ptr<parcelport>, locality>;
-            destination_pair const dest =
+            destination_ptr const destination =
                 find_appropriate_destination(addr.locality_);
+            destination_type const& dest = *destination;
 
             if (load_message_handlers_ && !hpx::is_stopped_or_shutting_down())
             {
@@ -1145,7 +1217,7 @@ namespace hpx::parcelset {
                                       parcel const& p) -> void {
                 bool const handled = invoke_write_handler(ec, p);
                 invoke_if_not_default_handler(
-                    f, write_handler_error_code(ec, handled), p);
+                    f, write_handler_error_code(ec, handled), p, handled);
 
                 LPT_(debug).format(
                     "parcelhandler::put_parcels: handled: {}", p.parcel_id());
@@ -1235,10 +1307,7 @@ namespace hpx::parcelset {
         std::vector<write_handler_type> resolved_handlers;
         resolved_handlers.reserve(num_parcels);
 
-        using destination_pair =
-            std::pair<std::shared_ptr<parcelport>, locality>;
-
-        destination_pair resolved_dest;
+        destination_ptr resolved_dest;
 
         std::vector<parcel> nonresolved_parcels;
         std::vector<write_handler_type> nonresolved_handlers;
@@ -1289,8 +1358,9 @@ namespace hpx::parcelset {
             {
                 // dispatch to the message handler which is associated with the
                 // encapsulated action
-                destination_pair dest =
+                destination_ptr const destination =
                     find_appropriate_destination(addr.locality_);
+                destination_type const& dest = *destination;
 
                 if (load_message_handlers_)
                 {
@@ -1304,13 +1374,13 @@ namespace hpx::parcelset {
 
                 resolved_parcels.emplace_back(HPX_MOVE(p));
                 resolved_handlers.emplace_back(HPX_MOVE(f));
-                if (!resolved_dest.second)
+                if (!resolved_dest)
                 {
-                    resolved_dest = dest;
+                    resolved_dest = destination;
                 }
                 else
                 {
-                    HPX_ASSERT(resolved_dest == dest);
+                    HPX_ASSERT(*resolved_dest == dest);
                 }
             }
             else
@@ -1323,8 +1393,8 @@ namespace hpx::parcelset {
         // handle parcel that have been locally resolved
         if (!resolved_parcels.empty())
         {
-            HPX_ASSERT(!!resolved_dest.first && !!resolved_dest.second);
-            resolved_dest.first->put_parcels(resolved_dest.second,
+            HPX_ASSERT(resolved_dest);
+            resolved_dest->first->put_parcels(resolved_dest->second,
                 HPX_MOVE(resolved_parcels), HPX_MOVE(resolved_handlers));
         }
 
@@ -1371,9 +1441,9 @@ namespace hpx::parcelset {
             return nullptr;
         }
 
-        std::unique_lock<mutex_type> l(handlers_mtx_);
+        std::pair<locality const&, std::string_view> const key(loc, action);
 
-        handler_key_type key(loc, action);
+        std::unique_lock<mutex_type> l(handlers_mtx_);
         auto it = handlers_.find(key);
         if (it == handlers_.end())
         {
@@ -1412,7 +1482,7 @@ namespace hpx::parcelset {
                 // this handler again
                 p.reset();
                 std::pair<message_handler_map::iterator, bool> const r =
-                    handlers_.emplace(key, p);
+                    handlers_.emplace(handler_key_type(loc, action), p);
 
                 l.unlock();
                 if (!r.second)
@@ -1426,7 +1496,7 @@ namespace hpx::parcelset {
             }
 
             std::pair<message_handler_map::iterator, bool> const r =
-                handlers_.emplace(key, p);
+                handlers_.emplace(handler_key_type(loc, action), p);
 
             l.unlock();
             if (!r.second)

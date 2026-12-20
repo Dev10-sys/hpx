@@ -66,6 +66,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -875,6 +876,22 @@ namespace hpx {
                     return result;
                 }
 
+#if !defined(HPX_WINDOWS)
+                // The handlers of fatal signals print the locality, but can't
+                // ask for it. A runtime started before in this process may
+                // have set it: it isn't known until this one sets it (a
+                // distributed runtime once AGAS assigned it). Reset here,
+                // before init_environment() installs the handlers and before
+                // params.rp_callback runs, so that a crash anywhere during
+                // this startup isn't reported as one of the locality of an
+                // earlier runtime. (Only once no runtime is up, the locality
+                // of a running one stays.)
+                // (no locality: the value of naming::invalid_locality_id,
+                // which isn't available in a local build)
+                hpx::threads::coroutines::set_locality_id_on_terminate(
+                    ~static_cast<std::uint32_t>(0));
+#endif
+
 #if defined(HPX_HAVE_NETWORKING)
                 hpx::util::command_line_handling cmdline{
                     hpx::util::runtime_configuration(argv[0], params.mode,
@@ -947,6 +964,18 @@ namespace hpx {
 #endif
                     // Setup all internal parameters of the resource_partitioner
                     rp.configure_pools();
+
+                    // The partitioner may create fewer threads than requested,
+                    // hpx::get_os_thread_count() and others rely on the
+                    // configured number.
+                    if (std::size_t const num_threads =
+                            hpx::resource::get_num_threads();
+                        num_threads < hpx::util::get_entry_as<std::size_t>(
+                                          cmdline.rtcfg_, "hpx.os_threads", 0))
+                    {
+                        cmdline.rtcfg_.add_entry(
+                            "hpx.os_threads", std::to_string(num_threads));
+                    }
                 }
                 catch (hpx::exception const& e)
                 {
@@ -965,6 +994,24 @@ namespace hpx {
                 // Command line handling should have updated this by now.
                 HPX_ASSERT(cmdline.rtcfg_.mode_ != runtime_mode::default_);
 
+#if !defined(HPX_HAVE_DISTRIBUTED_RUNTIME)
+                // This is an error of the application, not one of the startup
+                // of the runtime handled below: the exception leaves hpx::init.
+                if (cmdline.rtcfg_.mode_ != runtime_mode::local)
+                {
+                    resource::detail::delete_partitioner();
+                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                        "run_or_start",
+                        "Attempted to start the runtime in the mode \"{1}\", "
+                        "but HPX was compiled with "
+                        "HPX_WITH_DISTRIBUTED_RUNTIME=OFF, and \"{1}\" "
+                        "requires HPX_WITH_DISTRIBUTED_RUNTIME=ON. "
+                        "Recompile HPX with HPX_WITH_DISTRIBUTED_RUNTIME=ON or "
+                        "change the runtime mode.",
+                        get_runtime_mode_name(cmdline.rtcfg_.mode_));
+                }
+#endif
+
                 // The runtime's constructor creates and starts the
                 // parcelports and bootstraps the localities: errors there
                 // (invalid settings, a parcelport that can't start) are
@@ -976,6 +1023,11 @@ namespace hpx {
                     {
                         LPROGRESS_ << "creating local runtime";
                         rt.reset(new hpx::runtime(cmdline.rtcfg_, true));
+#if !defined(HPX_WINDOWS)
+                        // a local runtime is locality 0
+                        hpx::threads::coroutines::set_locality_id_on_terminate(
+                            0);
+#endif
                     }
                     else
                     {
@@ -990,17 +1042,6 @@ namespace hpx {
                         LPROGRESS_ << "creating distributed runtime";
                         rt.reset(new hpx::runtime_distributed(cmdline.rtcfg_,
                             &hpx::detail::pre_main, &hpx::detail::post_main));
-#else
-                        HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                            "run_or_start",
-                            "Attempted to start the runtime in the mode "
-                            "\"{1}\", but HPX was compiled with "
-                            "HPX_WITH_DISTRIBUTED_RUNTIME=OFF, and \"{1}\" "
-                            "requires HPX_WITH_DISTRIBUTED_RUNTIME=ON. "
-                            "Recompile HPX with "
-                            "HPX_WITH_DISTRIBUTED_RUNTIME=ON "
-                            "or change the runtime mode.",
-                            get_runtime_mode_name(cmdline.rtcfg_.mode_));
 #endif
                     }
                 }

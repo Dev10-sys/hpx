@@ -1,4 +1,4 @@
-// Copyright (c) 2016 Hartmut Kaiser
+// Copyright (c) 2016-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -45,10 +45,15 @@ namespace hpx::components::process {
     /// the TCP parcelport for bootstrapping, forwards AGAS server address/port
     /// information from the current runtime's configuration, lets the operating
     /// system pick an ephemeral parcel port for the new locality, and blocks
-    /// the caller until the spawned locality signals that it has finished
-    /// starting up (via a named latch derived from the executable name and,
-    /// optionally,
-    /// \p spawn_id).
+    /// the caller until the spawned locality has finished starting up: it then
+    /// sends its id to a promise registered with AGAS under a name derived
+    /// from the executable name and, optionally, \p spawn_id (see
+    /// \a wait_on_latch). The name is registered before the process is
+    /// started and unregistered once the id has arrived (or once the launch
+    /// has failed). The id is known once this has returned:
+    /// \a child::locality() of the returned object asks the child component
+    /// for it, which doesn't wait for the locality, but the future it returns
+    /// becomes ready only once that component has answered.
     ///
     /// \param to_launch  Path to the executable to launch as the connecting
     ///                    locality.
@@ -64,16 +69,25 @@ namespace hpx::components::process {
     ///                    inherited environment before launching the child
     ///                    process. Defaults to an empty list.
     /// \param spawn_id   Optional identifier used to disambiguate the startup
-    ///                    latch name when multiple instances of the same
-    ///                    executable are launched concurrently. When present,
-    ///                    the latch name is `"<exe-stem>/<spawn_id>"`;
-    ///                    otherwise it is just `"<exe-stem>"`.
+    ///                    name when multiple instances of the same executable
+    ///                    are launched concurrently. When present, the name
+    ///                    is `"<exe-stem>/<spawn_id>"`; otherwise it is
+    ///                    `"<exe-stem>/<n>"` with a number \c n that is
+    ///                    unique in this process.
     ///
     /// \returns A \c child object representing the launched connecting-locality
-    ///          process, once it has signaled startup completion.
+    ///          process, once it has signaled startup completion. The id of
+    ///          the new locality is known then: \a child::locality() is a
+    ///          future of it, which becomes ready once the child component
+    ///          has answered (\c locality(hpx::launch::sync) is the id).
     ///
     /// \throws hpx::exception (or a derived type) if the child process could
-    ///         not be started (\c process::throw_on_error() is used).
+    ///         not be started (\c process::throw_on_error() is used), and
+    ///         with \a hpx::error::bad_parameter, without starting it, if
+    ///         another launch waits for a locality under the same name (the
+    ///         same \p spawn_id), or if \p outer_args set
+    ///         `hpx.on_startup.wait_on_latch` (the name under which the new
+    ///         locality reports its id belongs to the launch).
     ///
     /// \note The following environment variables are set (overriding any
     ///       inherited values) before launching:
@@ -83,8 +97,10 @@ namespace hpx::components::process {
     ///       - `HPX_PARCEL_SERVER_ADDRESS` ? same address as the AGAS server.
     ///       - `HPX_PARCEL_SERVER_PORT` ? set to `"0"` so the OS assigns an
     ///         ephemeral port.
-    ///       - `HPX_ON_STARTUP_WAIT_ON_LATCH` ? the startup latch name
-    ///         described above, used to synchronize with the caller.
+    ///       - `HPX_ON_STARTUP_WAIT_ON_LATCH` ? the startup name described
+    ///         above, under which the new locality finds the promise it sends
+    ///         its id to (the name of the variable stems from the latch that
+    ///         was used before the id was sent).
     HPX_PROCESS_EXPORT child launch_connecting_locality(
         std::string const& to_launch,
         std::vector<std::string> const& outer_args = {},
@@ -95,7 +111,7 @@ namespace hpx::components::process {
 
         // what launch_connecting_locality starts: the executable, the
         // directory it runs in, its arguments and environment, and the name
-        // of the startup latch it waits for
+        // under which it reports its startup (see wait_on_latch)
         struct connecting_locality_launch
         {
             std::string executable;
@@ -110,6 +126,19 @@ namespace hpx::components::process {
             std::vector<std::string> const& outer_args,
             std::vector<std::string> const& outer_env,
             std::optional<std::uint64_t> spawn_id);
+
+        // the same for a locality on another host: only the variables it
+        // needs are sent there
+        HPX_PROCESS_EXPORT connecting_locality_launch
+        prepare_connecting_locality_on_host(std::string const& host,
+            std::string const& to_launch,
+            std::vector<std::string> const& outer_args,
+            std::vector<std::string> const& outer_env);
+
+        // waits until the locality has connected under the given name and
+        // keeps its id in the launcher, throws if the launcher ended before
+        HPX_PROCESS_EXPORT child wait_for_connecting_locality(
+            child launched, startup_name& startup);
     }    // namespace detail
 
     /// \brief Launch an executable as a new HPX locality that connects to the
@@ -124,13 +153,16 @@ namespace hpx::components::process {
     /// \param to_launch    Path to the executable to launch.
     /// \param outer_args   Additional command-line arguments (see above).
     /// \param outer_env    Additional environment entries (see above).
-    /// \param spawn_id     Optional identifier of the startup latch (see
+    /// \param spawn_id     Optional identifier of the startup name (see
     ///                     above).
     /// \param initializer  The first of the further initializers.
     /// \param initializers The others.
     ///
     /// \returns A \c child object representing the launched connecting-locality
-    ///          process, once it has signaled startup completion.
+    ///          process, once it has signaled startup completion. The id of
+    ///          the new locality is known then: \a child::locality() is a
+    ///          future of it, which becomes ready once the child component
+    ///          has answered (\c locality(hpx::launch::sync) is the id).
     template <typename Initializer, typename... Initializers>
     child launch_connecting_locality(std::string const& to_launch,
         std::vector<std::string> const& outer_args,
@@ -148,5 +180,73 @@ namespace hpx::components::process {
             HPX_FORWARD(Initializer, initializer),
             HPX_FORWARD(Initializers, initializers)..., throw_on_error(),
             wait_on_latch(launch.latch));
+    }
+
+    /// \brief Launch an executable on another host as a new HPX locality that
+    ///        connects to the currently running (bootstrap) locality via TCP.
+    ///
+    /// The same as the overloads above, for a locality on the given host, for
+    /// instance:
+    ///
+    /// \code
+    /// process::launch_connecting_locality(
+    ///     process::on_host("node07", process::ssh("-p 2222")),
+    ///     "/opt/app/bin/worker", {"--hpx:threads=4"});
+    /// \endcode
+    ///
+    /// The localities have to expect others to connect
+    /// (`--hpx:expect-connecting-localities`), and all of them need an address
+    /// (`--hpx:hpx`, `--hpx:agas`) that the new one can reach. Only a locality
+    /// launched on this machine can connect if that is `127.0.0.1`.
+    ///
+    /// \param host         The host and the launcher that starts the program
+    ///                     there (see \a hpx::process::on_host).
+    /// \param to_launch    Path to the executable on that host. It runs in the
+    ///                     directory of the executable.
+    /// \param outer_args   Additional command-line arguments (see above).
+    /// \param outer_env    Additional environment entries (see above). The
+    ///                     environment of this process isn't sent to the host,
+    ///                     except for the search path of shared libraries
+    ///                     (`LD_LIBRARY_PATH`, on macOS `DYLD_LIBRARY_PATH`),
+    ///                     but \a hpx::process::srun does so itself.
+    ///                     `HPX_PARCEL_SERVER_ADDRESS` is the address of the
+    ///                     new locality, if it isn't the one the name of the
+    ///                     host resolves to on this machine.
+    /// \param initializers Further initializers of the child process, for
+    ///                     instance \a redirect_stdout.
+    ///
+    /// \returns A \c child object representing the launcher, once the new
+    ///          locality has signaled startup completion. The launcher runs as
+    ///          long as the locality, and its exit code is the one of the
+    ///          locality. It isn't ended when the \c child object goes away.
+    ///          The id of the new locality is known then:
+    ///          \a child::locality() is a future of it, which becomes ready
+    ///          once the child component has answered
+    ///          (\c locality(hpx::launch::sync) is the id).
+    ///
+    /// \throws hpx::exception (or a derived type) if the launcher could not be
+    ///         started, if it ended before the new locality has connected, or
+    ///         if the new locality couldn't reach this one. A locality that
+    ///         still runs when its launcher ends may connect later.
+    template <typename... Initializers>
+    child launch_connecting_locality(on_host_ const& host,
+        std::string const& to_launch,
+        std::vector<std::string> const& outer_args = {},
+        std::vector<std::string> const& outer_env = {},
+        Initializers&&... initializers)
+    {
+        detail::connecting_locality_launch const launch =
+            detail::prepare_connecting_locality_on_host(
+                host.host(), to_launch, outer_args, outer_env);
+
+        // the name is held from before the process starts (see startup_name)
+        detail::startup_name startup(launch.latch);
+
+        return detail::wait_for_connecting_locality(
+            execute(hpx::find_here(), host, run_exe(launch.executable),
+                set_args(launch.args), set_env(launch.env),
+                start_in_dir(launch.directory),
+                HPX_FORWARD(Initializers, initializers)..., throw_on_error()),
+            startup);
     }
 }    // namespace hpx::components::process

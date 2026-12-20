@@ -34,7 +34,7 @@ namespace hpx::parcelset {
     /// Where a destination is seen from the sender: on the sender's node or
     /// on another one (see locality_capabilities::node). Some settings of
     /// the parcel layer have a value per class, for example
-    /// hpx.parcel.<parcelport>.same_node.conduit_host_chunks.
+    /// hpx.parcel.\<parcelport\>.same_node.conduit_host_chunks.
     HPX_CXX_EXPORT enum class destination_class : std::uint8_t {
         same_node,
         other_nodes
@@ -111,6 +111,9 @@ namespace hpx::parcelset {
     {
         template <typename Impl>
         class impl;
+
+        // the endpoint of a parcelport that is not active in this process
+        class inactive_impl;
 
         class impl_base
         {

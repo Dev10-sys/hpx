@@ -21,6 +21,7 @@
 #include <hpx/modules/runtime_local.hpp>
 
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdlib>
 
@@ -54,6 +55,18 @@ std::uint32_t exit_locality()
 }
 HPX_PLAIN_ACTION(exit_locality, exit_locality_action)
 
+// Stops the process of the locality it runs on, as if it hung or the network
+// to it was cut: its connections stay open, but it doesn't answer anymore.
+// Only a SIGKILL (process::child::terminate()) ends it then. Does nothing where
+// processes can't be stopped this way.
+void freeze_locality()
+{
+#if !defined(HPX_WINDOWS)
+    std::raise(SIGSTOP);
+#endif
+}
+HPX_PLAIN_ACTION(freeze_locality, freeze_locality_action)
+
 // Used to call hpx::force_disconnect from this locality instead of the console.
 // Returns the error it reported, or zero if it succeeded.
 int force_disconnect_from_here(hpx::id_type const& locality)
@@ -67,6 +80,29 @@ int force_disconnect_from_here(hpx::id_type const& locality)
     return ec.value();
 }
 HPX_PLAIN_ACTION(force_disconnect_from_here, force_disconnect_from_here_action)
+
+// Used to call another locality from this one instead of the console. Returns
+// zero if the call returned target's id, -1 if it got no answer within
+// timeout_ms, -2 if it returned another id, or the error it failed with.
+int ping_from_here(hpx::id_type const& target, int const timeout_ms)
+{
+    hpx::future<std::uint32_t> f = hpx::async<ping_locality_action>(target);
+    if (f.wait_for(std::chrono::milliseconds(timeout_ms)) !=
+        hpx::future_status::ready)
+    {
+        return -1;
+    }
+
+    try
+    {
+        return f.get() == hpx::naming::get_locality_id_from_id(target) ? 0 : -2;
+    }
+    catch (hpx::exception const& e)
+    {
+        return static_cast<int>(e.get_error());
+    }
+}
+HPX_PLAIN_ACTION(ping_from_here, ping_from_here_action)
 
 int hpx_main()
 {
