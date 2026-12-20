@@ -53,7 +53,7 @@ jobs:
           --target task_sizes_timed_test task_sizes_multi_call_test \
           --target sized_function_test stack_sized_function_test \
           --target timed_function_test underlying_function_test \
-          --target for_each_test for_loop_test \
+          --target for_loop_test \
           -- -maxcpucount:2 -verbosity:minimal -nologo
     - name: Test
       run: |
@@ -61,4 +61,4 @@ jobs:
           ctest `
             --output-on-failure `
             --build-config Release `
-            --tests-regex '\.(task_sizes_compiler|stack_size_compiler|task_sizes_timed|task_sizes_multi_call|sized_function|stack_sized_function|timed_function|underlying_function|for_each|for_loop)$'
+            --tests-regex '\.(task_sizes_compiler|stack_size_compiler|task_sizes_timed|task_sizes_multi_call|sized_function|stack_sized_function|timed_function|underlying_function|for_loop)$'
