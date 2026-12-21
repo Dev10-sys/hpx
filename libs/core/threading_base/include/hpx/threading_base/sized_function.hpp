@@ -299,14 +299,15 @@ namespace hpx::threads::detail {
     constexpr function_with_size<std::decay_t<F>> with_task_size_of(
         F&& f, Sized const& sized)
     {
-        task_size_and_time const timing{
-            traits::get_task_size_for<Sized, Args...>::call(sized),
-            traits::get_task_time<Sized>::call(sized),
-            traits::get_task_bytes<Sized>::call(sized),
-            traits::get_task_bytes_factor<Sized>::call(sized),
-            traits::get_task_footprint<Sized>::call(sized),
-            traits::get_task_operations_time<Sized>::call(sized),
-            traits::get_task_core_cost<Sized>::call(sized)};
+        task_size_and_time const timing =
+            traits::detail::with_compiler_task_time<Sized, Args...>(
+                {traits::get_task_size_for<Sized, Args...>::call(sized),
+                    traits::get_task_time<Sized>::call(sized),
+                    traits::get_task_bytes<Sized>::call(sized),
+                    traits::get_task_bytes_factor<Sized>::call(sized),
+                    traits::get_task_footprint<Sized>::call(sized),
+                    traits::get_task_operations_time<Sized>::call(sized),
+                    traits::get_task_core_cost<Sized>::call(sized)});
         return {HPX_FORWARD(F, f), timing};
     }
 
@@ -336,7 +337,9 @@ namespace hpx::threads::detail {
     constexpr void set_task_size(
         thread_schedule_hint& hint, F const& f) noexcept
     {
-        hint.task_size(traits::get_task_size<F>::call(f));
+        hint.task_size(traits::detail::with_compiler_task_time<F>(
+            {traits::get_task_size<F>::call(f)})
+                .size);
     }
 }    // namespace hpx::threads::detail
 
