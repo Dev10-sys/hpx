@@ -95,6 +95,28 @@ namespace {
         HPX_TEST_EQ(plus.time.count(), 0);
     }
 
+    // An estimate keeps the rest of what a function gives, such as what each
+    // core costs a loop with it
+    void test_core_cost_kept()
+    {
+        std::chrono::nanoseconds const cost(700);
+        hpx::threads::task_size_and_time timing;
+        timing.core_cost = cost;
+
+        auto const g = [](double& d) { d += 1.0; };
+        auto const f = hpx::threads::detail::with_task_size(g, timing);
+        auto const sized =
+            hpx::threads::detail::with_task_size_of<double&>(g, f);
+        using sized_type = std::decay_t<decltype(sized)>;
+
+        HPX_TEST(hpx::traits::get_task_size<sized_type>::call(sized) ==
+            estimated_size);
+        HPX_TEST_EQ(
+            hpx::traits::get_task_time<sized_type>::call(sized), estimate);
+        HPX_TEST(
+            hpx::traits::get_task_core_cost<sized_type>::call(sized) == cost);
+    }
+
     // The size hpx::post stores in the hint of the thread
     void test_hints()
     {
@@ -247,6 +269,7 @@ namespace {
         hpx::execution::experimental::detail::set_memory_rates({});
 
         test_calls();
+        test_core_cost_kept();
         test_hints();
         if constexpr (estimated)
         {
