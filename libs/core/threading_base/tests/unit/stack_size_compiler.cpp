@@ -136,16 +136,16 @@ namespace {
 
     void test_post()
     {
-        thread_stacksize const default_stack =
-            hpx::threads::get_self_stacksize_enum();
+        // hpx::post uses the default stack, hpx_main runs on a larger one
+        constexpr thread_stacksize expected =
+            proven_or(thread_stacksize::default_);
 
-        HPX_TEST(stack_size_of_post([] {}) == proven_or(default_stack));
-        HPX_TEST(
-            stack_size_of_post([](int) {}, 42) == proven_or(default_stack));
+        HPX_TEST(stack_size_of_post([] {}) == expected);
+        HPX_TEST(stack_size_of_post([](int) {}, 42) == expected);
 
         int value = 42;
-        HPX_TEST(stack_size_of_post([](int const&) {}, std::ref(value)) ==
-            proven_or(default_stack));
+        HPX_TEST(
+            stack_size_of_post([](int const&) {}, std::ref(value)) == expected);
     }
 
     int hpx_main()

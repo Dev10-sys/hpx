@@ -27,7 +27,7 @@ jobs:
       matrix:
         include:
           - name: stack
-            ref: a14b02303841802929f1424e1e6a911470be24fb
+            ref: 186fbefde809716e41628120bf5f515a95e28673
     steps:
       - uses: actions/checkout@v7
         with:
