@@ -338,7 +338,9 @@ namespace hpx::threads::detail {
         thread_schedule_hint& hint, F const& f) noexcept
     {
         hint.task_size(traits::detail::with_compiler_task_time<F>(
-            {traits::get_task_size<F>::call(f)})
+            {traits::get_task_size<F>::call(f),
+                traits::get_task_time<F>::call(f),
+                traits::get_task_bytes<F>::call(f)})
                 .size);
     }
 }    // namespace hpx::threads::detail

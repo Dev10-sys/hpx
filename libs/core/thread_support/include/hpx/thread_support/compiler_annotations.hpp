@@ -39,13 +39,39 @@ extern "C" __attribute__((weak)) std::int64_t hpx_task_time_ps_v1(
 
 namespace hpx::traits::detail {
 
+    // Stands for an argument that is a variable of type T of the caller, such
+    // as the index of a loop: f is called with an lvalue, but its value isn't
+    // loaded from memory as that of a T& is.
+    template <typename T>
+    struct local_variable
+    {
+    };
+
+    // The type of the probe's parameter for an argument, and of the expression
+    // f is called with
+    template <typename Arg>
+    struct probe_argument
+    {
+        using parameter_type = Arg;
+        using type = Arg;
+    };
+
+    template <typename T>
+    struct probe_argument<local_variable<T>>
+    {
+        using parameter_type = T;
+        using type = T&;
+    };
+
     // What the compiler looks at: one call of f with arguments of the types
     // Args. It returns the result, so that the optimizer keeps the work that
     // produces it. It is never called.
     template <typename F, typename... Args>
-    decltype(auto) task_time_probe(F f, Args... args)
+    decltype(auto) task_time_probe(
+        F f, typename probe_argument<Args>::parameter_type... args)
     {
-        return std::invoke(HPX_FORWARD(F, f), HPX_FORWARD(Args, args)...);
+        return std::invoke(HPX_FORWARD(F, f),
+            static_cast<typename probe_argument<Args>::type&&>(args)...);
     }
 
     // The query is called with the address of its probe in the same
@@ -58,12 +84,14 @@ namespace hpx::traits::detail {
     [[nodiscard]] std::int64_t compiler_task_time_ps_for() noexcept
     {
 #if defined(HPX_HAVE_COMPILER_ANNOTATIONS)
-        if constexpr (std::is_invocable_v<F&, Args...>)
+        if constexpr (std::is_invocable_v<F&,
+                          typename probe_argument<Args>::type...>)
         {
             return hpx_task_time_ps_v1(
                 reinterpret_cast<void (*)()>(&task_time_probe<F&, Args...>));
         }
-        else if constexpr (std::is_invocable_v<F const&, Args...>)
+        else if constexpr (std::is_invocable_v<F const&,
+                               typename probe_argument<Args>::type...>)
         {
             return hpx_task_time_ps_v1(reinterpret_cast<void (*)()>(
                 &task_time_probe<F const&, Args...>));
@@ -120,6 +148,30 @@ namespace hpx::traits::detail {
 
     template <typename R, typename C, typename... Ps>
     struct call_operator_parameters<R (C::*)(Ps...) const noexcept>
+    {
+        using type = call_parameter_list<Ps...>;
+    };
+
+    template <typename R, typename C, typename... Ps>
+    struct call_operator_parameters<R (C::*)(Ps...) &>
+    {
+        using type = call_parameter_list<Ps...>;
+    };
+
+    template <typename R, typename C, typename... Ps>
+    struct call_operator_parameters<R (C::*)(Ps...) & noexcept>
+    {
+        using type = call_parameter_list<Ps...>;
+    };
+
+    template <typename R, typename C, typename... Ps>
+    struct call_operator_parameters<R (C::*)(Ps...) const&>
+    {
+        using type = call_parameter_list<Ps...>;
+    };
+
+    template <typename R, typename C, typename... Ps>
+    struct call_operator_parameters<R (C::*)(Ps...) const & noexcept>
     {
         using type = call_parameter_list<Ps...>;
     };
