@@ -248,12 +248,36 @@ namespace {
 
         recorded* out_;
     };
+
+    // A loop body whose size is given for the type of its argument
+    struct sized_by_argument
+    {
+        void operator()(std::size_t const i) const
+        {
+            v[i] += 1.0;
+        }
+
+        std::vector<double>& v;
+    };
 }    // namespace
 
 template <>
 struct hpx::execution::experimental::is_executor_parameters<
     recording_parameters> : std::true_type
 {
+};
+
+template <typename Arg>
+    requires(std::is_same_v<std::remove_cvref_t<Arg>, std::size_t>)
+struct hpx::traits::get_task_size_for<sized_by_argument, Arg>
+{
+    static constexpr task_size value = task_size::nano;
+
+    [[nodiscard]] static constexpr task_size call(
+        sized_by_argument const&) noexcept
+    {
+        return value;
+    }
 };
 
 namespace {
@@ -333,6 +357,14 @@ namespace {
                     hpx::timed_task(increment, picoseconds(250)));
             },
             1, count);
+
+        // so does a size given for the type of the loop variable
+        check_split(
+            [&](auto& policy) {
+                hpx::experimental::for_loop(
+                    policy, std::size_t(0), v.size(), sized_by_argument{v});
+            },
+            4, 1000);
 
         // a builtin operation keeps the time of its bytes: adding two doubles
         // into a third moves 24 bytes, 0.75 ns at 16 bytes per ns, three
