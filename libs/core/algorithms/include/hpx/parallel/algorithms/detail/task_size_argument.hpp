@@ -39,13 +39,17 @@ namespace hpx::parallel::detail {
     // time if f gives one (see hpx::timed_task) or if the compiler estimated
     // one (see HPX_COMPILER_ANNOTATIONS), to be read before f is moved into the
     // function that calls it. An argument passed through a projection has no
-    // type that f could be estimated with.
+    // type that f could be estimated with. A size given for the types of the
+    // arguments is looked up with the types f is called with, which a
+    // local_variable stands for.
     HPX_CXX_CORE_EXPORT template <typename... Args, typename F>
     [[nodiscard]] constexpr hpx::threads::task_size_and_time task_size_of_call(
         F const& f) noexcept
     {
-        hpx::threads::task_size_and_time const given = {
-            hpx::traits::get_task_size_for<F, Args...>::call(f),
+        using size_of_call = hpx::traits::get_task_size_for<F,
+            typename hpx::traits::detail::probe_argument<Args>::type...>;
+
+        hpx::threads::task_size_and_time const given = {size_of_call::call(f),
             hpx::traits::get_task_time<F>::call(f),
             hpx::traits::get_task_bytes<F>::call(f),
             hpx::traits::get_task_bytes_factor<F>::call(f),
