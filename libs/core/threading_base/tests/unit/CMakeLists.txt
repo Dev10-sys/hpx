@@ -67,6 +67,10 @@ add_hpx_executable(
 target_compile_definitions(
   stack_size_compiler_test PRIVATE HPX_COMPILER_ANNOTATIONS
 )
+# HPX's precompiled headers are compiled without HPX_COMPILER_ANNOTATIONS
+set_target_properties(
+  stack_size_compiler_test PROPERTIES DISABLE_PRECOMPILE_HEADERS ON
+)
 
 add_hpx_unit_test("modules.threading_base" stack_size_compiler)
 

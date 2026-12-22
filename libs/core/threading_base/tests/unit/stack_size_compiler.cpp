@@ -24,6 +24,13 @@
 #include <functional>
 #include <utility>
 
+// HPX's headers have to be compiled with HPX_COMPILER_ANNOTATIONS, a
+// precompiled header without it would leave nothing to test
+#if defined(__clang__) && !defined(_MSC_VER) &&                                \
+    !defined(HPX_HAVE_CXX_MODULES) && !defined(HPX_HAVE_COMPILER_ANNOTATIONS)
+#error "HPX_COMPILER_ANNOTATIONS did not reach the headers of HPX"
+#endif
+
 using hpx::threads::thread_stacksize;
 using hpx::threads::detail::set_stack_size;
 
