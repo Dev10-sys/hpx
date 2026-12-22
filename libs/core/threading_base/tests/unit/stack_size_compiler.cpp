@@ -61,8 +61,8 @@ namespace {
     void test_arguments()
     {
         auto const g = [](int i, double d) { return i * d; };
-        HPX_TEST(set_stack_size<int, double>(thread_stacksize::default_, g) ==
-            proven_or(thread_stacksize::default_));
+        HPX_TEST((set_stack_size<int, double>(thread_stacksize::default_, g) ==
+            proven_or(thread_stacksize::default_)));
 
         // an argument given with std::ref is stored as a reference
         auto const by_reference = [](int& i) { ++i; };
