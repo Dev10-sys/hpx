@@ -1,0 +1,75 @@
+# Copyright (c) 2026 Dev10-sys
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+# Test branch only: builds algorithm_just_test with C++ modules, as
+# linux_release_modules.yml does, for master and for the change.
+
+name: Modules check
+
+on:
+  push:
+    branches: [compiler-stack-sizes-modules]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: stellargroup/build_env:24
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: stack
+            ref: a14b02303841802929f1424e1e6a911470be24fb
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+      - name: Configure
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          clang++-23 --version || true
+          cmake . -Bbuild -GNinja \
+            -DHPX_WITH_CXX_STANDARD=23 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/install" \
+            -DHPX_WITH_MALLOC=system \
+            -DHPX_WITH_FETCH_ASIO=ON \
+            -DHPX_WITH_ASIO_TAG=asio-1-34-2 \
+            -DHPX_WITH_EXAMPLES=ON \
+            -DHPX_WITH_TESTS=ON \
+            -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=2 \
+            -DHPX_WITH_SUPERVISION=ON \
+            -DHPX_WITH_VERIFY_LOCKS=ON \
+            -DHPX_WITH_VERIFY_LOCKS_BACKTRACE=ON \
+            -DHPX_WITH_CHECK_MODULE_DEPENDENCIES=ON \
+            -DHPX_WITH_CXX_MODULES=ON \
+            -DHPX_WITH_EXTERNAL_MODULES="$GITHUB_WORKSPACE/tests/unit/build/external_modules/repository" \
+            -DHPX_WITH_DATAPAR=ON \
+            -DHPX_WITH_DATAPAR_BACKEND=EMULATE
+      - name: Build HPX
+        run: cmake --build build --target hpx_core core
+      - name: Build algorithm_just_test
+        run: cmake --build build --target algorithm_just_test
+      - name: Build the execution tests
+        if: always()
+        run: cmake --build build -j 2 --target tests.unit.modules.execution -- -k 0
+      - name: Build and run the test of the change
+        if: always() && matrix.name != 'master'
+        run: |
+          cmake --build build --target task_sizes_compiler_test stack_size_compiler_test stack_sized_function_test
+          cd build && ctest --output-on-failure -R 'task_sizes_compiler|stack_size_compiler|stack_sized_function'
+      - name: Keep the files of a compiler crash
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: crash-${{ matrix.name }}
+          path: /tmp/*.sh
+          if-no-files-found: ignore
