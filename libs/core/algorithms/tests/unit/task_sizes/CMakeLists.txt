@@ -47,6 +47,10 @@ add_hpx_executable(
 target_compile_definitions(
   task_sizes_compiler_test PRIVATE HPX_COMPILER_ANNOTATIONS
 )
+# HPX's precompiled headers are compiled without HPX_COMPILER_ANNOTATIONS
+set_target_properties(
+  task_sizes_compiler_test PROPERTIES DISABLE_PRECOMPILE_HEADERS ON
+)
 
 add_hpx_unit_test(
   "modules.algorithms.task_sizes" task_sizes_compiler THREADS_PER_LOCALITY 4

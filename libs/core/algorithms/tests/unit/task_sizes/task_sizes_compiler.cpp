@@ -28,8 +28,17 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <list>
 #include <type_traits>
+#include <utility>
 #include <vector>
+
+// HPX's headers have to be compiled with HPX_COMPILER_ANNOTATIONS, a
+// precompiled header without it would leave nothing to test
+#if defined(__clang__) && !defined(_MSC_VER) &&                                \
+    !defined(HPX_HAVE_CXX_MODULES) && !defined(HPX_HAVE_COMPILER_ANNOTATIONS)
+#error "HPX_COMPILER_ANNOTATIONS did not reach the headers of HPX"
+#endif
 
 using namespace std::chrono_literals;
 using hpx::chrono::picoseconds;
@@ -95,6 +104,47 @@ namespace {
         HPX_TEST_EQ(plus.time.count(), 0);
     }
 
+    // The call operators a function without the types of its arguments is
+    // asked about with
+    void test_call_operators()
+    {
+        struct lvalue
+        {
+            int operator()() &
+            {
+                return 42;
+            }
+        };
+        struct const_lvalue
+        {
+            int operator()() const&
+            {
+                return 42;
+            }
+        };
+        struct lvalue_noexcept
+        {
+            int operator()() & noexcept
+            {
+                return 42;
+            }
+        };
+        struct const_lvalue_noexcept
+        {
+            int operator()() const& noexcept
+            {
+                return 42;
+            }
+        };
+
+        namespace pd = hpx::parallel::detail;
+        HPX_TEST_EQ(pd::task_size_of_call<>(lvalue()).time, estimate);
+        HPX_TEST_EQ(pd::task_size_of_call<>(const_lvalue()).time, estimate);
+        HPX_TEST_EQ(pd::task_size_of_call<>(lvalue_noexcept()).time, estimate);
+        HPX_TEST_EQ(
+            pd::task_size_of_call<>(const_lvalue_noexcept()).time, estimate);
+    }
+
     // An estimate keeps the rest of what a function gives, such as what each
     // core costs a loop with it
     void test_core_cost_kept()
@@ -129,12 +179,47 @@ namespace {
             hint, hpx::large_task([] { return 6 * 7; }));
         HPX_TEST(hint.task_size() == task_size::large);
 
+        // so does a time or the bytes of a function without a size
+        hpx::threads::task_size_and_time timing;
+        timing.time = picoseconds(250);
+        hpx::threads::detail::set_task_size(hint,
+            hpx::threads::detail::with_task_size([] { return 6 * 7; }, timing));
+        HPX_TEST(hint.task_size() == task_size::unknown);
+
+        timing.time = picoseconds(0);
+        timing.bytes = 16;
+        hpx::threads::detail::set_task_size(hint,
+            hpx::threads::detail::with_task_size([] { return 6 * 7; }, timing));
+        HPX_TEST(hint.task_size() == task_size::unknown);
+
         // without arguments, a generic function has no call operator to
         // estimate, which must not be instantiated either
         hpx::threads::detail::set_task_size(hint, [](auto&&... ts) {
             static_assert(sizeof...(ts) != 0, "not called without arguments");
         });
         HPX_TEST(hint.task_size() == task_size::unknown);
+    }
+
+    // A generic body that compiles only for the lvalue that for_loop calls it
+    // with for a forward iterator
+    void test_loop_variable()
+    {
+        std::list<double> v(100, 0.0);
+        auto const increment_element = [](std::list<double>::iterator& it) {
+            *it += 1.0;
+        };
+        hpx::experimental::for_loop(
+            hpx::execution::par, v.begin(), v.end(), [&](auto&& it) {
+                increment_element(std::forward<decltype(it)>(it));
+            });
+        hpx::experimental::for_loop(hpx::execution::par(hpx::execution::task),
+            v.begin(), v.end(),
+            [&](auto&& it) {
+                increment_element(std::forward<decltype(it)>(it));
+            })
+            .get();
+        HPX_TEST(
+            std::all_of(v.begin(), v.end(), [](double d) { return d == 2.0; }));
     }
 
     struct recorded
@@ -269,8 +354,10 @@ namespace {
         hpx::execution::experimental::detail::set_memory_rates({});
 
         test_calls();
+        test_call_operators();
         test_core_cost_kept();
         test_hints();
+        test_loop_variable();
         if constexpr (estimated)
         {
             test_loops();
