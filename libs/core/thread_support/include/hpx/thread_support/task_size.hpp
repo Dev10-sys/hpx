@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/timing.hpp>
+#include <hpx/thread_support/compiler_annotations.hpp>
 #include <hpx/thread_support/wrapped_function_traits.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -824,4 +825,44 @@ namespace hpx::traits {
       : is_memory_bound_builtin_operation<wrapped_function_t<F>>
     {
     };
+
+    ///////////////////////////////////////////////////////////////////////////
+    namespace detail {
+
+        // The size and run time given for a call of an F with arguments of
+        // the types Args, or, if neither is given, the run time the compiler
+        // estimated for it and its size (see HPX_COMPILER_ANNOTATIONS in
+        // compiler_annotations.hpp). A size or a time given by the user
+        // always wins over the estimate, and the library's operations on
+        // builtin elements keep the time of the bytes they access.
+        HPX_CXX_CORE_EXPORT template <typename F, typename... Args>
+        [[nodiscard]] constexpr threads::task_size_and_time
+        with_compiler_task_time(
+            threads::task_size_and_time const given) noexcept
+        {
+#if defined(HPX_HAVE_COMPILER_ANNOTATIONS)
+            using function = std::remove_cvref_t<F>;
+            if constexpr (!is_transparent_builtin_operation<function>::value &&
+                !is_typed_builtin_operation<function>::value &&
+                !is_memory_bound_builtin_operation<function>::value)
+            {
+                if (!std::is_constant_evaluated() &&
+                    given.size == threads::task_size::unknown &&
+                    given.time.count() == 0 && given.bytes == 0)
+                {
+                    hpx::chrono::picoseconds const time(
+                        compiler_task_time_ps<function, Args...>());
+                    if (time.count() > 0)
+                    {
+                        threads::task_size_and_time estimated = given;
+                        estimated.size = threads::task_size_of_duration(time);
+                        estimated.time = time;
+                        return estimated;
+                    }
+                }
+            }
+#endif
+            return given;
+        }
+    }    // namespace detail
 }    // namespace hpx::traits
