@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/thread_support/compiler_annotations.hpp>
 #include <hpx/thread_support/thread_enums.hpp>
 #include <hpx/thread_support/wrapped_function_traits.hpp>
 
@@ -85,4 +86,29 @@ namespace hpx::traits {
         threads::thread_stacksize Default = threads::thread_stacksize::unknown>
     inline constexpr threads::thread_stacksize get_stack_size_v =
         get_stack_size<F, Default>::value;
+
+    namespace detail {
+
+        // The stack size given for a thread that runs an F without a stack
+        // size of its own, with arguments of the types Args: no stack if the
+        // compiler proved that the thread never suspends (see
+        // HPX_COMPILER_ANNOTATIONS in compiler_annotations.hpp) and the given
+        // stack size is the default one. A larger stack was asked for on
+        // purpose and is kept.
+        HPX_CXX_CORE_EXPORT template <typename F, typename... Args>
+        [[nodiscard]] constexpr threads::thread_stacksize
+        with_compiler_stack_size(threads::thread_stacksize const given) noexcept
+        {
+#if defined(HPX_HAVE_COMPILER_ANNOTATIONS)
+            if (!std::is_constant_evaluated() &&
+                (given == threads::thread_stacksize::unknown ||
+                    given == threads::thread_stacksize::default_) &&
+                compiler_never_suspends<std::decay_t<F>, Args...>())
+            {
+                return threads::thread_stacksize::nostack;
+            }
+#endif
+            return given;
+        }
+    }    // namespace detail
 }    // namespace hpx::traits

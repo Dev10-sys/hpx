@@ -178,14 +178,19 @@ namespace hpx::threads::detail {
     // Returns the stack size for the thread that runs f: the one of f if f has
     // one, and stack_size otherwise. The stack size of a function wins over
     // the one of a launch policy, an executor or thread_init_data, which a
-    // function without a stack size keeps. f has to be read before it is moved
-    // into the thread that runs it, as for set_task_size.
-    HPX_CXX_CORE_EXPORT template <typename F>
+    // function without a stack size keeps, unless the compiler proved that the
+    // thread never suspends (see traits::detail::with_compiler_stack_size).
+    // Args are the types of the arguments the thread stores with f. f has to be
+    // read before it is moved into the thread that runs it, as for
+    // set_task_size.
+    HPX_CXX_CORE_EXPORT template <typename... Args, typename F>
     [[nodiscard]] constexpr thread_stacksize set_stack_size(
         thread_stacksize const stack_size, F const& f) noexcept
     {
         thread_stacksize const s = traits::get_stack_size<F>::call(f);
-        return s != thread_stacksize::unknown ? s : stack_size;
+        return s != thread_stacksize::unknown ?
+            s :
+            traits::detail::with_compiler_stack_size<F, Args...>(stack_size);
     }
 
     // As set_stack_size, for a thread that runs code of its own after f, which

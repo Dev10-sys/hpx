@@ -4,12 +4,14 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// Task sizes that the compiler derives from the code of a function. A program
-// compiled by Clang with a pass plugin that answers the query below (such as
-// hpx_task_size of hpx-llvm-plugins) defines HPX_COMPILER_ANNOTATIONS. The
-// functions it runs without a size or a time of their own then get the run
-// time the compiler estimates for them (see
-// traits::detail::with_compiler_task_time). Such plugins can only be loaded by
+// Task sizes and stack sizes that the compiler derives from the code of a
+// function. A program compiled by Clang with a pass plugin that answers the
+// queries below (such as hpx_task_size of hpx-llvm-plugins) defines
+// HPX_COMPILER_ANNOTATIONS. The functions it runs without a size or a time of
+// their own then get the run time the compiler estimates for them (see
+// traits::detail::with_compiler_task_time), and the threads of functions
+// proven never to suspend no stack (see
+// traits::detail::with_compiler_stack_size). Such plugins can only be loaded by
 // a Clang that uses the GNU or Apple ABI, not by clang-cl.
 
 #pragma once
@@ -19,6 +21,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
+#include <memory>
 #include <type_traits>
 #endif
 
@@ -26,11 +29,18 @@
     !defined(_MSC_VER)
 #define HPX_HAVE_COMPILER_ANNOTATIONS
 
-// The query the plugin replaces by its answer about the given probe: the run
-// time of one call in picoseconds, zero if there is no estimate. This
-// definition is what runs if the plugin is not loaded. It is weak so that the
-// optimizer can't look into it and fold the query before the plugin sees it.
+// The queries the plugin replaces by its answers about the given probe: the
+// run time of one call in picoseconds, zero if there is no estimate, and
+// whether a call never suspends, 1 if that is proven. These definitions are
+// what runs if the plugin is not loaded. They are weak so that the optimizer
+// can't look into them and fold the queries before the plugin sees them.
 extern "C" __attribute__((weak)) std::int64_t hpx_task_time_ps_v1(
+    void (*)()) noexcept
+{
+    return 0;
+}
+
+extern "C" __attribute__((weak)) int hpx_task_never_suspends_v1(
     void (*)()) noexcept
 {
     return 0;
@@ -163,6 +173,48 @@ namespace hpx::traits::detail {
         else
         {
             return 0;
+        }
+    }
+
+    // Destroys an argument of a thread. An argument given by reference isn't
+    // the thread's to destroy.
+    template <typename Arg>
+    void destroy_argument(std::remove_reference_t<Arg>* arg)
+    {
+        if constexpr (!std::is_reference_v<Arg>)
+        {
+            std::destroy_at(arg);
+        }
+    }
+
+    // All that a thread does with an F and the arguments it was created with
+    // (see thread_function_nullary): it calls f as an rvalue and destroys f
+    // and the arguments. A destructor can suspend as well as the call can. It
+    // is never called.
+    template <typename F, typename... Args>
+    void never_suspends_probe(F* f, std::remove_reference_t<Args>*... args)
+    {
+        std::invoke(HPX_MOVE(*f), static_cast<Args&&>(*args)...);
+        std::destroy_at(f);
+        (destroy_argument<Args>(args), ...);
+    }
+
+    // Whether the compiler proved that a thread that runs an F with arguments
+    // of the types Args never suspends. Without the arguments it isn't known
+    // what the thread runs, so an F that takes some isn't asked about.
+    template <typename F, typename... Args>
+    [[nodiscard]] bool compiler_never_suspends() noexcept
+    {
+#if defined(HPX_HAVE_COMPILER_ANNOTATIONS)
+        if constexpr (std::is_invocable_v<F&&, Args&&...>)
+        {
+            return hpx_task_never_suspends_v1(reinterpret_cast<void (*)()>(
+                       &never_suspends_probe<F, Args...>)) != 0;
+        }
+        else
+#endif
+        {
+            return false;
         }
     }
 }    // namespace hpx::traits::detail

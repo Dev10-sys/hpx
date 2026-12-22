@@ -1006,6 +1006,12 @@ same in each of them:
    $ clang++ -std=c++20 -O2 -DHPX_COMPILER_ANNOTATIONS \
          -fpass-plugin=<path>/hpx_task_size.so app.cpp ...
 
+With the same macro, ``hpx::post`` runs a function without a stack
+(``thread_stacksize::nostack``) if the plugin proves that its thread never
+suspends, neither in the call nor while the function and its arguments are
+destroyed. That replaces the default stack only. A larger stack asked for by
+the caller and a stack size of the function itself win.
+
 An action binds a single function, so its size is the size of that function.
 ``HPX_ACTION_HAS_TASK_SIZE(action, size)`` gives an action a size, and an
 action that binds a function given a size with ``hpx::with_task_size`` has

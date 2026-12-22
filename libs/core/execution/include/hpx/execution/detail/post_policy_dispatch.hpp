@@ -14,6 +14,7 @@
 #include <hpx/modules/coroutines.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -99,7 +100,8 @@ namespace hpx::detail {
 
             // the stack size of the function wins over the policy's
             auto const stacksize =
-                threads::detail::set_stack_size(policy.stacksize(), f);
+                threads::detail::set_stack_size<util::decay_unwrap_t<Ts>...>(
+                    policy.stacksize(), f);
 
             threads::thread_init_data data(
                 threads::make_thread_function_nullary(
@@ -133,7 +135,8 @@ namespace hpx::detail {
 
             // the stack size of the function wins over the policy's
             auto const stacksize =
-                threads::detail::set_stack_size(policy.stacksize(), f);
+                threads::detail::set_stack_size<util::decay_unwrap_t<Ts>...>(
+                    policy.stacksize(), f);
 
             threads::thread_init_data data(
                 threads::make_thread_function_nullary(
