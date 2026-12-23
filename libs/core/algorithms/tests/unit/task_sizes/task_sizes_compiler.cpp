@@ -370,8 +370,8 @@ namespace {
     }
 
     // The chunks of loops whose bodies have no size: 0.5 ns, two cores of
-    // 2000 iterations
-    void test_loops()
+    // 2000 iterations. Without the estimates it isn't called.
+    [[maybe_unused]] void test_loops()
     {
         std::vector<double> v(count, 0.0);
 
