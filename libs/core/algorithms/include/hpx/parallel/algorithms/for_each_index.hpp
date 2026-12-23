@@ -396,7 +396,8 @@ namespace hpx::parallel::detail {
 
     // The size of an iteration of the partitioned extent Extent, which calls
     // f once for each index of the other extents.
-    template <std::size_t Extent, typename Mapping, typename Fun>
+    template <typename ExPolicy, std::size_t Extent, typename Mapping,
+        typename Fun>
     [[nodiscard]] constexpr hpx::threads::task_size
     for_each_index_iteration_size(Mapping const& m, Fun const& f) noexcept
     {
@@ -406,7 +407,8 @@ namespace hpx::parallel::detail {
             if (r != Extent)
                 calls *= static_cast<std::size_t>(m.extents().extent(r));
         }
-        return hpx::threads::bulk_task_size(task_size_of_call<>(f).size, calls);
+        return hpx::threads::bulk_task_size(
+            task_size_of_call<ExPolicy>(f).size, calls);
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -474,8 +476,8 @@ namespace hpx::parallel::detail {
                         iter_t first{std::size_t{0}};
 
                         auto const size =
-                            for_each_index_iteration_size<Mapping::rank() - 1>(
-                                m, f);
+                            for_each_index_iteration_size<ExPolicy,
+                                Mapping::rank() - 1>(m, f);
                         auto iter_fun = for_each_index_iteration_left<
                             std::decay_t<ExPolicy>, Mapping, std::decay_t<Fun>>{
                             m, HPX_FORWARD(Fun, f)};
@@ -519,7 +521,8 @@ namespace hpx::parallel::detail {
                 using iter_t = hpx::util::counting_iterator<std::size_t>;
                 iter_t first{std::size_t{0}};
 
-                auto const size = for_each_index_iteration_size<0>(m, f);
+                auto const size =
+                    for_each_index_iteration_size<ExPolicy, 0>(m, f);
                 auto iter_fun =
                     for_each_index_iteration_right<std::decay_t<ExPolicy>,
                         Mapping, std::decay_t<Fun>>{m, HPX_FORWARD(Fun, f)};

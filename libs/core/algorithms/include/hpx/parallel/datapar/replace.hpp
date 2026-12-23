@@ -101,7 +101,8 @@ namespace hpx { namespace parallel { namespace detail {
     // so an iteration touches the bytes of one element only (its footprint,
     // see memory_task_size). Otherwise it is the size of the predicate
     // called with an element.
-    template <bool InPlace, typename InIter, typename F, typename Proj>
+    template <typename ExPolicy, bool InPlace, typename InIter, typename F,
+        typename Proj>
     [[nodiscard]] hpx::threads::task_size_and_time datapar_replace_task_size(
         F const& f, InIter const& first) noexcept
     {
@@ -116,8 +117,8 @@ namespace hpx { namespace parallel { namespace detail {
         }
         else
         {
-            return task_size_of_iteration<task_size_argument_t<InIter, Proj>>(
-                f, first);
+            return task_size_of_iteration<ExPolicy,
+                task_size_argument_t<InIter, Proj>>(f, first);
         }
     }
 
@@ -580,8 +581,8 @@ namespace hpx { namespace parallel { namespace detail {
         [[nodiscard]] static hpx::threads::task_size_and_time call(
             Iteration const& f, InIter const& first) noexcept
         {
-            return datapar_replace_task_size<Iteration::in_place, InIter,
-                typename Iteration::predicate_type,
+            return datapar_replace_task_size<ExPolicy, Iteration::in_place,
+                InIter, typename Iteration::predicate_type,
                 typename Iteration::projection_type>(f.f_, first);
         }
     };

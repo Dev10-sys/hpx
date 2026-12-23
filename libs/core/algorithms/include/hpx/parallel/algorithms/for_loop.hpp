@@ -1261,7 +1261,7 @@ namespace hpx::parallel {
             }
             else
             {
-                return with_task_size_of_call<
+                return with_task_size_of_call<ExPolicy,
                     hpx::traits::detail::local_variable<IterOrR>>(
                     HPX_MOVE(iterations), iterations.f_);
             }
