@@ -5,12 +5,13 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // Task sizes that the compiler derives from the code of a function. A program
-// compiled by Clang with a pass plugin that answers the query below (such as
-// hpx_task_size of hpx-llvm-plugins) defines HPX_COMPILER_ANNOTATIONS. The
-// functions it runs without a size or a time of their own then get the run
-// time the compiler estimates for them (see
+// compiled by Clang with a pass plugin that answers the query below defines
+// HPX_COMPILER_ANNOTATIONS. The functions it runs without a size or a time of
+// their own then get the run time the compiler estimates for them (see
 // traits::detail::with_compiler_task_time). Such plugins can only be loaded by
-// a Clang that uses the GNU or Apple ABI, not by clang-cl.
+// a Clang that uses the GNU or Apple ABI, not by clang-cl. The macro has no
+// effect on a program that imports HPX as C++ modules: they are compiled
+// without it.
 
 #pragma once
 
