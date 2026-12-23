@@ -545,6 +545,35 @@ namespace hpx::traits {
     {
     };
 
+    // The size of a call of f with arguments of the types Args, with its run
+    // time and what that time follows from (see threads::task_size_and_time):
+    // what the traits above give for f, unless it is specialized. A function
+    // whose run time depends on the types it is called with, for instance a
+    // generic lambda in a wrapper that knows its run time, can only give it
+    // here: get_task_time doesn't know those types.
+    HPX_CXX_CORE_EXPORT template <typename F, typename... Args>
+    struct get_task_timing_for
+    {
+        [[nodiscard]] static constexpr threads::task_size_and_time call(
+            F const& f) noexcept
+        {
+            return {get_task_size_for<F, Args...>::call(f),
+                get_task_time<F>::call(f), get_task_bytes<F>::call(f),
+                get_task_bytes_factor<F>::call(f),
+                get_task_footprint<F>::call(f),
+                get_task_operations_time<F>::call(f),
+                get_task_core_cost<F>::call(f)};
+        }
+    };
+
+    // A qualified function has the timing of the unqualified one.
+    template <typename F, typename... Args>
+        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
+    struct get_task_timing_for<F, Args...>
+      : get_task_timing_for<std::remove_cvref_t<F>, Args...>
+    {
+    };
+
     ///////////////////////////////////////////////////////////////////////////
     // Function objects of a builtin operation, which runs for about a
     // nanosecond on builtin types.

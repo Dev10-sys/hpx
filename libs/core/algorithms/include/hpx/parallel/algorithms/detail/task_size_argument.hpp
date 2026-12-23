@@ -42,12 +42,7 @@ namespace hpx::parallel::detail {
     [[nodiscard]] constexpr hpx::threads::task_size_and_time task_size_of_call(
         F const& f) noexcept
     {
-        return {hpx::traits::get_task_size_for<F, Args...>::call(f),
-            hpx::traits::get_task_time<F>::call(f),
-            hpx::traits::get_task_bytes<F>::call(f),
-            hpx::traits::get_task_bytes_factor<F>::call(f),
-            hpx::traits::get_task_footprint<F>::call(f),
-            hpx::traits::get_task_operations_time<F>::call(f)};
+        return hpx::traits::get_task_timing_for<F, Args...>::call(f);
     }
 
     // The bytes of an element of Iter, 0 if it isn't of a builtin type or

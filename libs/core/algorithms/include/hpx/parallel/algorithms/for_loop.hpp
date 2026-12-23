@@ -1242,6 +1242,26 @@ namespace hpx::parallel {
             }
         };
 
+        // The iterations of a loop without induction or reduction variables,
+        // with the size of a call of f with the loop variable, an lvalue. The
+        // elements of a range have another type, its iterations keep the size
+        // that f has for all arguments.
+        template <typename ExPolicy, typename IterOrR, typename F>
+        constexpr auto make_part_iterations(F&& f)
+        {
+            auto iterations = part_iterations<ExPolicy, F>{HPX_FORWARD(F, f)};
+            if constexpr (hpx::traits::is_range_generator_v<IterOrR> ||
+                std::ranges::range<IterOrR>)
+            {
+                return iterations;
+            }
+            else
+            {
+                return hpx::threads::detail::with_task_size_of<IterOrR&>(
+                    HPX_MOVE(iterations), iterations.f_);
+            }
+        }
+
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT struct for_loop_algo
           : public detail::algorithm<for_loop_algo>
@@ -1308,14 +1328,16 @@ namespace hpx::parallel {
                     {
                         return util::call_with_algorithm_result<ExPolicy>(
                             HPX_FORWARD(ExPolicy, policy), iter_or_r, size,
-                            part_iterations<ExPolicy, F>{HPX_FORWARD(F, f)},
+                            make_part_iterations<ExPolicy, IterOrR>(
+                                HPX_FORWARD(F, f)),
                             hpx::util::empty_function{});
                     }
                     else
                     {
                         util::partitioner<ExPolicy>::call(
                             HPX_FORWARD(ExPolicy, policy), iter_or_r, size,
-                            part_iterations<ExPolicy, F>{HPX_FORWARD(F, f)},
+                            make_part_iterations<ExPolicy, IterOrR>(
+                                HPX_FORWARD(F, f)),
                             hpx::util::empty_function{});
                         return util::detail::algorithm_result<ExPolicy>::get();
                     }

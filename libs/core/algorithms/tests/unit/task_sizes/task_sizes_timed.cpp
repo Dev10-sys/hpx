@@ -144,6 +144,90 @@ namespace {
         check_result(result, cores, min_iterations);
     }
 
+    // A function whose run time depends on the type of its argument, as that
+    // of a generic function does (see get_task_timing_for below)
+    template <typename F>
+    struct timed_by_argument
+    {
+        template <typename T>
+        void operator()(T&& t) const
+        {
+            f(t);
+        }
+
+        F f;
+    };
+
+    template <typename F>
+    timed_by_argument(F) -> timed_by_argument<F>;
+
+    // The same for the bytes an iteration reads and writes
+    template <typename F>
+    struct bytes_by_argument : timed_by_argument<F>
+    {
+    };
+
+    template <typename F>
+    bytes_by_argument(timed_by_argument<F>) -> bytes_by_argument<F>;
+}    // namespace
+
+// 0.5 ns for a double, 0.25 ns for an index
+template <typename F, typename Arg>
+struct hpx::traits::get_task_timing_for<timed_by_argument<F>, Arg>
+{
+    [[nodiscard]] static constexpr hpx::threads::task_size_and_time call(
+        timed_by_argument<F> const&) noexcept
+    {
+        return {hpx::threads::task_size::nano,
+            picoseconds(
+                std::is_floating_point_v<std::decay_t<Arg>> ? 500 : 250)};
+    }
+};
+
+// three times the bytes of the argument, 0.75 ns for a double
+template <typename F, typename Arg>
+struct hpx::traits::get_task_timing_for<bytes_by_argument<F>, Arg>
+{
+    [[nodiscard]] static constexpr hpx::threads::task_size_and_time call(
+        bytes_by_argument<F> const&) noexcept
+    {
+        return hpx::parallel::util::detail::memory_task_size(
+            3 * sizeof(std::decay_t<Arg>));
+    }
+};
+
+namespace {
+
+    void test_timing_for_arguments()
+    {
+        auto const increment = [](auto& d) { d += 1.0; };
+
+        check_cores(
+            [&](auto& policy, std::vector<double>& v) {
+                hpx::for_each(
+                    policy, v.begin(), v.end(), timed_by_argument{increment});
+            },
+            2, 2000);
+        check_cores(
+            [&](auto& policy, std::vector<double>& v) {
+                hpx::for_each_n(
+                    policy, v.begin(), v.size(), timed_by_argument{increment});
+            },
+            2, 2000);
+        check_cores(
+            [](auto& policy, std::vector<double>& v) {
+                hpx::experimental::for_loop(policy, std::size_t(0), v.size(),
+                    timed_by_argument{[&v](auto const i) { v[i] += 1.0; }});
+            },
+            1, count);
+        check_cores(
+            [&](auto& policy, std::vector<double>& v) {
+                hpx::for_each(policy, v.begin(), v.end(),
+                    bytes_by_argument{timed_by_argument{increment}});
+            },
+            3, 1334);
+    }
+
     void test_byte_rates()
     {
         std::vector<double> a(count, 1.0), b(count, 2.0), c(count, 0.0);
@@ -701,6 +785,7 @@ namespace {
         test_footprint_rates();
         test_in_place_rates();
         test_byte_rates();
+        test_timing_for_arguments();
         test_scan_core_cost();
 
         return hpx::local::finalize();
