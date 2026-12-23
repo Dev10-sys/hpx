@@ -456,8 +456,10 @@ namespace hpx::parallel {
                 if constexpr (std::is_convertible_v<
                                   std::iter_reference_t<FwdIterB>, T>)
                 {
-                    // the parts may run another loop than the scalar one,
-                    // which then has its own factor (see
+                    // an iteration has the size of r called with the result
+                    // so far, a variable of the loop that r may write to, and
+                    // an element. The parts may run another loop than the
+                    // scalar one, which then has its own factor (see
                     // parts_iteration_factor)
                     using reduce_type = std::decay_t<Reduce>;
                     auto f1 = hpx::threads::detail::with_task_size(
@@ -467,8 +469,8 @@ namespace hpx::parallel {
                             parts_iteration_factor<
                                 sequential_reduce_t<policy_kind_t<ExPolicy>>,
                                 FwdIterB, T, reduce_type>,
-                            T const&, std::iter_reference_t<FwdIterB>>(
-                            r, first));
+                            hpx::traits::detail::local_variable<T>,
+                            std::iter_reference_t<FwdIterB>>(r, first));
 
                     return util::partitioner<ExPolicy, T>::call(
                         HPX_FORWARD(ExPolicy, policy), first,
@@ -490,7 +492,8 @@ namespace hpx::parallel {
                         reduce_variant_iteration<ExPolicy, T, FwdIterB,
                             std::decay_t<Reduce>>{r},
                         task_size_of_iteration_with<ExPolicy, void,
-                            iteration_factors::reduce<T>, T const&,
+                            iteration_factors::reduce<T>,
+                            hpx::traits::detail::local_variable<T>,
                             std::iter_reference_t<FwdIterB>>(r, first));
 
                     return util::partitioner<ExPolicy, T, part_result>::call(

@@ -1609,14 +1609,14 @@ namespace hpx::parallel {
 
                 util::cancellation_token<difference_type> tok(count);
 
-                // an iteration compares an element with each element of
-                // [s_first, s_last); the length of that range doesn't change
-                // an unknown or large size, so it isn't counted then (for a
-                // forward iterator that would walk the whole range before
-                // the search starts)
+                // an iteration compares a copy of an element with each
+                // element of [s_first, s_last); the length of that range
+                // doesn't change an unknown or large size, so it isn't
+                // counted then (for a forward iterator that would walk the
+                // whole range before the search starts)
                 hpx::threads::task_size const compare_size =
                     task_size_of_iteration<ExPolicy,
-                        task_size_argument_t<FwdIter, Proj1>,
+                        task_size_copied_argument_t<FwdIter, Proj1>,
                         task_size_argument_t<FwdIter2, Proj2>>(
                         op, first, s_first)
                         .size;

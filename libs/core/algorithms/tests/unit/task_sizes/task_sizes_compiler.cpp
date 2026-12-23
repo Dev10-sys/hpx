@@ -239,6 +239,57 @@ namespace {
             std::all_of(v.begin(), v.end(), [](double d) { return d == 2.0; }));
     }
 
+    struct element
+    {
+        int& get()
+        {
+            return value;
+        }
+
+        int value = 1;
+    };
+
+    // The compiler is asked about the calls the algorithms make: these generic
+    // functions don't compile for a const argument where a loop has none
+    void test_argument_types()
+    {
+        // the result so far is a variable of the loop
+        std::vector<int> const ones(1000, 1);
+        HPX_TEST_EQ(hpx::reduce(hpx::execution::par, ones.begin(), ones.end(),
+                        0, [](auto& sum, auto const& i) { return sum += i; }),
+            1000);
+
+        // these compare copies of the elements
+        std::vector<element> const v(1000);
+        auto const less = [](auto&& a, auto&& b) { return a.get() < b.get(); };
+        HPX_TEST(hpx::min_element(hpx::execution::par, v.begin(), v.end(),
+                     less) == v.begin());
+        HPX_TEST(hpx::max_element(hpx::execution::par, v.begin(), v.end(),
+                     less) == v.begin());
+        auto const minmax =
+            hpx::minmax_element(hpx::execution::par, v.begin(), v.end(), less);
+        HPX_TEST(minmax.min == v.begin());
+        HPX_TEST(minmax.max == v.end() - 1);
+
+        std::vector<element> kept(v.size());
+        HPX_TEST(hpx::unique_copy(hpx::execution::par, v.begin(), v.end(),
+                     kept.begin(), [](auto&& last, auto&& next) {
+                         return last.get() == next.value;
+                     }) == kept.begin() + 1);
+
+        std::vector<element> w(1000);
+        HPX_TEST(hpx::find_first_of(hpx::execution::par, v.begin(), v.end(),
+                     w.begin(), w.begin() + 2, [](auto&& a, auto&& b) {
+                         return a.get() == b.get();
+                     }) == v.begin());
+
+        // the quicksort compares the elements in place
+        w.back().value = 0;
+        hpx::ranges::sort(hpx::execution::par, w, std::less<>(),
+            [](element& e) { return e.value; });
+        HPX_TEST_EQ(w.front().value, 0);
+    }
+
 #if defined(HPX_HAVE_DATAPAR)
     // The vectorizing policies call the function with vector packs, and with
     // the elements that don't fill one: the compiler isn't asked for them
@@ -448,6 +499,7 @@ namespace {
         test_chunk_function();
         test_hints();
         test_loop_variable();
+        test_argument_types();
 #if defined(HPX_HAVE_DATAPAR)
         test_vectorizing_policy(hpx::execution::simd);
         test_vectorizing_policy(hpx::execution::par_simd);
