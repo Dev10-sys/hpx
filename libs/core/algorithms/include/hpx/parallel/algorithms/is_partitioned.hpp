@@ -239,6 +239,27 @@ namespace hpx::parallel {
             return true;
         }
 
+        // The chunk function of hpx::is_partitioned: finds the partition
+        // status of a part. A named type, so that executors can recognize the
+        // chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+            typename PredProjected>
+        struct is_partitioned_iteration
+        {
+            using execution_policy_type = ExPolicy;
+            using intermediate_result_t = partition_status;
+
+            util::cancellation_token<> tok_;
+            PredProjected pred_projected_;
+
+            intermediate_result_t operator()(
+                Iter part_begin, std::size_t part_count)
+            {
+                return is_partitioned_part_t<ExPolicy>{}(
+                    part_begin, part_count, tok_, pred_projected_);
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent>
         struct is_partitioned
           : public algorithm<is_partitioned<Iter, Sent>, bool>
@@ -278,20 +299,16 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the predicate called with an
                 // element
-                auto const size =
-                    task_size_of_iteration<task_size_argument_t<Iter_, Proj>>(
-                        pred, first);
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<Iter_, Proj>>(pred, first);
                 util::invoke_projected<Pred, Proj> pred_projected(
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
                 util::cancellation_token<> tok;
                 using intermediate_result_t = partition_status;
 
-                auto f1 = [tok, pred_projected = HPX_MOVE(pred_projected)](
-                              Iter_ part_begin, std::size_t part_count) mutable
-                    -> intermediate_result_t {
-                    return is_partitioned_part_t<std::decay_t<ExPolicy>>{}(
-                        part_begin, part_count, tok, pred_projected);
-                };
+                auto f1 = is_partitioned_iteration<std::decay_t<ExPolicy>,
+                    Iter_, util::invoke_projected<Pred, Proj>>{
+                    tok, HPX_MOVE(pred_projected)};
 
                 auto f2 = [tok](auto&& results) -> bool {
                     if (tok.was_cancelled())

@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/execution.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/thread_support.hpp>
@@ -35,14 +36,26 @@ namespace hpx::parallel::detail {
         std::conditional_t<std::is_same_v<std::decay_t<Proj>, hpx::identity>,
             std::iter_reference_t<Iter>, unknown_task_size_argument>;
 
-    // The size of a call of f with arguments of the types Args, with its run
-    // time if f gives one (see hpx::timed_task) or if the compiler estimated
-    // one (see HPX_COMPILER_ANNOTATIONS), to be read before f is moved into the
-    // function that calls it. An argument passed through a projection has no
-    // type that f could be estimated with. A size given for the types of the
-    // arguments is looked up with the types f is called with, which a
-    // local_variable stands for.
-    HPX_CXX_CORE_EXPORT template <typename... Args, typename F>
+    // The type of that argument for an algorithm that calls its function with
+    // a copy of the element, which isn't const even if the element is.
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename Proj = hpx::identity>
+    using task_size_copied_argument_t =
+        std::conditional_t<std::is_same_v<std::decay_t<Proj>, hpx::identity>,
+            hpx::traits::iter_value_t<Iter>&, unknown_task_size_argument>;
+
+    // The size of a call of f with arguments of the types Args in an algorithm
+    // run with ExPolicy, with its run time if f gives one (see
+    // hpx::timed_task) or if the compiler estimated one (see
+    // HPX_COMPILER_ANNOTATIONS), to be read before f is moved into the function
+    // that calls it. A size given for the types of the arguments is looked up
+    // with the types f is called with, which a local_variable stands for.
+    //
+    // The compiler isn't asked about an argument passed through a projection,
+    // which has no type that f could be estimated with, nor for the
+    // vectorizing policies: their loops call f with vector packs, so that the
+    // time of a call with an element isn't that of an iteration.
+    HPX_CXX_CORE_EXPORT template <hpx::execution_policy ExPolicy,
+        typename... Args, typename F>
     [[nodiscard]] constexpr hpx::threads::task_size_and_time task_size_of_call(
         F const& f) noexcept
     {
@@ -56,9 +69,9 @@ namespace hpx::parallel::detail {
             hpx::traits::get_task_footprint<F>::call(f),
             hpx::traits::get_task_operations_time<F>::call(f)};
 
-        if constexpr ((std::is_same_v<std::decay_t<Args>,
-                           unknown_task_size_argument> ||
-                          ...))
+        if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            (std::is_same_v<std::decay_t<Args>, unknown_task_size_argument> ||
+                ...))
         {
             return given;
         }
@@ -75,13 +88,14 @@ namespace hpx::parallel::detail {
     // compiler can't be asked through them: with HPX_COMPILER_ANNOTATIONS,
     // iteration gets the size of a call of f with Args (see
     // task_size_of_call). f is read before iteration is moved.
-    template <typename... Args, typename Iteration, typename F>
+    template <typename ExPolicy, typename... Args, typename Iteration,
+        typename F>
     [[nodiscard]] constexpr auto with_task_size_of_call(
         Iteration&& iteration, [[maybe_unused]] F const& f)
     {
 #if defined(HPX_HAVE_COMPILER_ANNOTATIONS)
         hpx::threads::task_size_and_time const size =
-            task_size_of_call<Args...>(f);
+            task_size_of_call<ExPolicy, Args...>(f);
         return hpx::threads::detail::with_task_size(
             HPX_FORWARD(Iteration, iteration), size);
 #else
@@ -140,13 +154,13 @@ namespace hpx::parallel::detail {
     // takes the longer of its bytes and its operations, and an operation that
     // gives its own time (hpx::timed_task) is called the counted number of
     // times.
-    HPX_CXX_CORE_EXPORT template <typename OutIter, typename Factor,
-        typename... Args, typename F, typename... Iters>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename OutIter,
+        typename Factor, typename... Args, typename F, typename... Iters>
     [[nodiscard]] hpx::threads::task_size_and_time task_size_of_iteration_with(
         F const& f, Iters const&... its) noexcept
     {
         hpx::threads::task_size_and_time const call =
-            task_size_of_call<Args...>(f);
+            task_size_of_call<ExPolicy, Args...>(f);
         hpx::threads::task_size size = call.size;
         ((size = hpx::threads::combined_task_size(size,
               hpx::traits::iterator_dereference_task_size<Iters>::call(its))),
@@ -225,20 +239,21 @@ namespace hpx::parallel::detail {
     // The size of an iteration as task_size_of_iteration_with gives it, with
     // the factor of the loop the parts run (Parts, a parts_iteration_factor)
     // where it has one, else with Factor, the algorithm's factor.
-    HPX_CXX_CORE_EXPORT template <typename OutIter, typename Factor,
-        typename Parts, typename... Args, typename F, typename... Iters>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename OutIter,
+        typename Factor, typename Parts, typename... Args, typename F,
+        typename... Iters>
     [[nodiscard]] hpx::threads::task_size_and_time task_size_of_parts_iteration(
         F const& f, Iters const&... its) noexcept
     {
         if constexpr (requires { typename Parts::factor; })
         {
-            return task_size_of_iteration_with<OutIter, typename Parts::factor,
-                Args...>(f, its...);
+            return task_size_of_iteration_with<ExPolicy, OutIter,
+                typename Parts::factor, Args...>(f, its...);
         }
         else
         {
-            return task_size_of_iteration_with<OutIter, Factor, Args...>(
-                f, its...);
+            return task_size_of_iteration_with<ExPolicy, OutIter, Factor,
+                Args...>(f, its...);
         }
     }
 
@@ -285,25 +300,26 @@ namespace hpx::parallel::detail {
     }
 
     // The size of an iteration that calls f once per element.
-    HPX_CXX_CORE_EXPORT template <typename OutIter, typename... Args,
-        typename F, typename... Iters>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename OutIter,
+        typename... Args, typename F, typename... Iters>
     [[nodiscard]] hpx::threads::task_size_and_time
     task_size_of_iteration_writing(F const& f, Iters const&... its) noexcept
     {
-        return task_size_of_iteration_with<OutIter,
+        return task_size_of_iteration_with<ExPolicy, OutIter,
             iteration_factors::memory_bound, Args...>(f, its...);
     }
 
     // The size of an iteration as task_size_of_iteration_into gives it, with
     // the factor Factor (see task_size_of_iteration_with).
-    HPX_CXX_CORE_EXPORT template <typename OutIter, typename Factor,
-        typename... Args, typename F, typename Iter>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename OutIter,
+        typename Factor, typename... Args, typename F, typename Iter>
     [[nodiscard]] hpx::threads::task_size_and_time
     task_size_of_iteration_into_with(F const& f, OutIter const& dest,
         Iter const& first, bool const has_elements) noexcept
     {
         auto size =
-            task_size_of_iteration_with<OutIter, Factor, Args...>(f, first);
+            task_size_of_iteration_with<ExPolicy, OutIter, Factor, Args...>(
+                f, first);
         if (task_size_writes_input(dest, first, has_elements))
         {
             size = task_size_in_place<OutIter>(size);
@@ -317,13 +333,13 @@ namespace hpx::parallel::detail {
     // results over its input, see task_size_in_place). has_elements says
     // whether the range starting at first is not empty (see
     // task_size_writes_input).
-    HPX_CXX_CORE_EXPORT template <typename OutIter, typename... Args,
-        typename F, typename Iter>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename OutIter,
+        typename... Args, typename F, typename Iter>
     [[nodiscard]] hpx::threads::task_size_and_time task_size_of_iteration_into(
         F const& f, OutIter const& dest, Iter const& first,
         bool const has_elements) noexcept
     {
-        return task_size_of_iteration_into_with<OutIter,
+        return task_size_of_iteration_into_with<ExPolicy, OutIter,
             iteration_factors::memory_bound, Args...>(
             f, dest, first, has_elements);
     }
@@ -331,13 +347,14 @@ namespace hpx::parallel::detail {
     // The size of an iteration that reads an element of dest, calls f with
     // arguments of the types Args and writes the result back to that
     // element: it moves the element's bytes twice and touches them once.
-    HPX_CXX_CORE_EXPORT template <typename... Args, typename F,
-        typename OutIter>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename... Args,
+        typename F, typename OutIter>
     [[nodiscard]] hpx::threads::task_size_and_time
     task_size_of_iteration_updating(F const& f, OutIter const& dest) noexcept
     {
         return task_size_in_place<OutIter>(
-            task_size_of_iteration_writing<OutIter, Args...>(f, dest));
+            task_size_of_iteration_writing<ExPolicy, OutIter, Args...>(
+                f, dest));
     }
 
     // The size of an iteration that dereferences the iterators its and calls
@@ -349,11 +366,12 @@ namespace hpx::parallel::detail {
     // Dereferencing an iterator that refers to an existing element takes no
     // longer than the smallest size: an iteration whose size is still that
     // of f keeps the run time of f.
-    HPX_CXX_CORE_EXPORT template <typename... Args, typename F,
-        typename... Iters>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename... Args,
+        typename F, typename... Iters>
     [[nodiscard]] hpx::threads::task_size_and_time task_size_of_iteration(
         F const& f, Iters const&... its) noexcept
     {
-        return task_size_of_iteration_writing<void, Args...>(f, its...);
+        return task_size_of_iteration_writing<ExPolicy, void, Args...>(
+            f, its...);
     }
 }    // namespace hpx::parallel::detail
