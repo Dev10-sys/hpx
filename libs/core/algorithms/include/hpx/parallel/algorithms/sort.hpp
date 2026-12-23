@@ -754,10 +754,13 @@ namespace hpx::parallel {
                             static_cast<std::int64_t>(std::bit_width(n));
 
                         // a step reads an element, compares it, and writes it
-                        // (the pointer only names the type of the elements)
+                        // (the pointer only names the type of the elements),
+                        // the comparison is called with two elements by the
+                        // vectorizing policies as well
                         T* const elements = nullptr;
                         hpx::threads::task_size_and_time const step =
-                            task_size_of_iteration_with<T*,
+                            task_size_of_iteration_with<
+                                hpx::execution::sequenced_policy, T*,
                                 comparison_step_factor, T const&, T const&>(
                                 comp, elements);
                         std::int64_t const step_time = step.time.count() > 0 ?

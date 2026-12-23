@@ -443,7 +443,7 @@ namespace hpx::parallel {
                 // an iteration has the size of the comparison of two
                 // elements (see unique_copy), or that of the loop the parts
                 // run (see parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<void,
+                auto const size = task_size_of_parts_iteration<ExPolicy, void,
                     iteration_factors::unique,
                     parts_iteration_factor<
                         sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>,
@@ -557,7 +557,7 @@ namespace hpx::parallel {
                 // an iteration has the size of the comparison of two
                 // elements (see unique_copy), or that of the loop the parts
                 // run (see parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<void,
+                auto const size = task_size_of_parts_iteration<ExPolicy, void,
                     iteration_factors::unique,
                     parts_iteration_factor<
                         sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>,
@@ -1011,7 +1011,7 @@ namespace hpx::parallel {
                 auto const size1 =
                     // (see iteration_factors::unique, or that of the loop
                     // the parts run, see parts_iteration_factor)
-                    task_size_of_parts_iteration<void,
+                    task_size_of_parts_iteration<ExPolicy, void,
                         iteration_factors::unique,
                         parts_iteration_factor<
                             sequential_unique_copy_t<
