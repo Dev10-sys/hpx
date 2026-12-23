@@ -985,26 +985,27 @@ for the wrapped function, which gives it ``value``, and forwards ``call``:
    };
 
 A size can also come from the compiler. A program compiled by Clang with a
-pass plugin that estimates the run time of a function from its code, such as
-``hpx_task_size`` of
-`hpx-llvm-plugins <https://github.com/Dev10-sys/hpx-llvm-plugins>`_, defines
+pass plugin that estimates the run time of a function from its code defines
 ``HPX_COMPILER_ANNOTATIONS``. A function that the parallel algorithms,
 ``hpx::post`` or ``hpx::async`` run without a size or a time of its own then
 gets the time the compiler estimated for one of its calls, and the size that
 time falls into, as if it had been given with ``hpx::timed_task``. The
 algorithms ask about a call with the elements of the loop, so that generic
 lambdas are estimated as well, while ``hpx::post`` and ``hpx::async`` ask with
-the parameters of the function's only call operator. A size or a time given
-by the user wins over the estimate, and the operations of the library keep
-the time of their bytes. A function the plugin can't estimate, and every
-function if the plugin isn't loaded, keeps an unknown size. Define the macro
-for all source files of a program, so that the templates of |hpx| are the
-same in each of them:
+the parameters of the function's only call operator. The algorithms don't ask
+with the vectorizing policies (``hpx::execution::par_simd`` and the like),
+which call the function with vector packs. A size or a time given by the user
+wins over the estimate, and the operations of the library keep the time of
+their bytes. A function the plugin can't estimate, and every function if the
+plugin isn't loaded, keeps an unknown size. The macro has no effect if |hpx|
+is used as C++ modules, which are compiled without it. Define it for all
+source files of a program, so that the templates of |hpx| are the same in each
+of them:
 
 .. code-block:: shell-session
 
    $ clang++ -std=c++20 -O2 -DHPX_COMPILER_ANNOTATIONS \
-         -fpass-plugin=<path>/hpx_task_size.so app.cpp ...
+         -fpass-plugin=<path>/<plugin>.so app.cpp ...
 
 An action binds a single function, so its size is the size of that function.
 ``HPX_ACTION_HAS_TASK_SIZE(action, size)`` gives an action a size, and an
