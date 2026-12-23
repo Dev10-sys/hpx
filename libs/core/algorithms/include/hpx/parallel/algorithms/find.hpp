@@ -1616,7 +1616,9 @@ namespace hpx::parallel {
                 // whole range before the search starts)
                 hpx::threads::task_size const compare_size =
                     task_size_of_iteration<ExPolicy,
-                        task_size_copied_argument_t<FwdIter, Proj1>,
+                        task_size_argument_as_t<
+                            std::decay_t<std::iter_reference_t<FwdIter>>&,
+                            Proj1>,
                         task_size_argument_t<FwdIter2, Proj2>>(
                         op, first, s_first)
                         .size;

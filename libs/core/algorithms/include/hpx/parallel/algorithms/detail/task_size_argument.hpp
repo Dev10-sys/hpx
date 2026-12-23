@@ -36,12 +36,13 @@ namespace hpx::parallel::detail {
         std::conditional_t<std::is_same_v<std::decay_t<Proj>, hpx::identity>,
             std::iter_reference_t<Iter>, unknown_task_size_argument>;
 
-    // The type of that argument for an algorithm that calls its function with
-    // a copy of the element, which isn't const even if the element is.
-    HPX_CXX_CORE_EXPORT template <typename Iter, typename Proj = hpx::identity>
-    using task_size_copied_argument_t =
+    // The same for an algorithm that calls its function with an Arg instead of
+    // what Iter refers to, for instance with a copy of the element, which
+    // isn't const even if the element is.
+    HPX_CXX_CORE_EXPORT template <typename Arg, typename Proj = hpx::identity>
+    using task_size_argument_as_t =
         std::conditional_t<std::is_same_v<std::decay_t<Proj>, hpx::identity>,
-            hpx::traits::iter_value_t<Iter>&, unknown_task_size_argument>;
+            Arg, unknown_task_size_argument>;
 
     // The size of a call of f with arguments of the types Args in an algorithm
     // run with ExPolicy, with its run time if f gives one (see

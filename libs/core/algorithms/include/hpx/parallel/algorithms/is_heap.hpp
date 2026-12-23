@@ -321,7 +321,8 @@ namespace hpx::parallel {
                         sequential_is_heap_until_t<policy_kind_t<policy_type>>,
                         Iter, std::decay_t<Comp>, std::decay_t<Proj>>,
                     task_size_argument_t<Iter, Proj>,
-                    task_size_argument_t<Iter, Proj>>(comp, first);
+                    task_size_argument_as_t<std::iter_value_t<Iter> const&,
+                        Proj>>(comp, first);
 
                 auto f1 = is_heap_iteration<policy_type, Iter,
                     std::decay_t<Comp>, std::decay_t<Proj>>{tok, first,
@@ -457,7 +458,8 @@ namespace hpx::parallel {
                         sequential_is_heap_until_t<policy_kind_t<policy_type>>,
                         Iter, std::decay_t<Comp>, std::decay_t<Proj>>,
                     task_size_argument_t<Iter, Proj>,
-                    task_size_argument_t<Iter, Proj>>(comp, first);
+                    task_size_argument_as_t<std::iter_value_t<Iter> const&,
+                        Proj>>(comp, first);
                 auto f1 = is_heap_until_iteration<policy_type, Iter,
                     std::decay_t<Comp>, std::decay_t<Proj>>{tok, first,
                     HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj)};

@@ -250,13 +250,18 @@ namespace {
     };
 
     // The compiler is asked about the calls the algorithms make: these generic
-    // functions don't compile for a const argument where a loop has none
+    // functions compile only if their arguments are const as in the loops
     void test_argument_types()
     {
-        // the result so far is a variable of the loop
-        std::vector<int> const ones(1000, 1);
-        HPX_TEST_EQ(hpx::reduce(hpx::execution::par, ones.begin(), ones.end(),
-                        0, [](auto& sum, auto const& i) { return sum += i; }),
+        // the result so far is a variable of the loop, the elements are const
+        std::vector<int> ones(1000, 1);
+        auto const add = [](auto& sum, auto& i) {
+            static_assert(
+                std::is_const_v<std::remove_reference_t<decltype(i)>>);
+            return sum += i;
+        };
+        HPX_TEST_EQ(
+            hpx::reduce(hpx::execution::par, ones.begin(), ones.end(), 0, add),
             1000);
 
         // these compare copies of the elements

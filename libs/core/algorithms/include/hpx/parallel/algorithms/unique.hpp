@@ -1018,7 +1018,9 @@ namespace hpx::parallel {
                             sequential_unique_copy_t<
                                 policy_kind_no_unseq_t<ExPolicy>>,
                             FwdIter1, std::decay_t<Pred>, std::decay_t<Proj>>,
-                        task_size_copied_argument_t<FwdIter1, Proj>,
+                        task_size_argument_as_t<
+                            std::decay_t<std::iter_reference_t<FwdIter1>>&,
+                            Proj>,
                         task_size_argument_t<FwdIter1, Proj>>(pred, first);
                 // Known equality predicates compare twice, any other
                 // predicate is called once per element: step 1 stores

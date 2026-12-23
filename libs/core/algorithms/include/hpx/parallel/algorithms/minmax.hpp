@@ -522,8 +522,10 @@ namespace hpx::parallel {
                 // an iteration has the size of the comparison of copies of two
                 // elements
                 auto const size = task_size_of_iteration<ExPolicy,
-                    task_size_copied_argument_t<FwdIter, Proj>,
-                    task_size_copied_argument_t<FwdIter, Proj>>(f, first);
+                    task_size_argument_as_t<
+                        min_max_element_type<FwdIter, Proj>&, Proj>,
+                    task_size_argument_as_t<
+                        min_max_element_type<FwdIter, Proj>&, Proj>>(f, first);
                 auto f1 = min_element_iteration<std::decay_t<ExPolicy>, FwdIter,
                     std::decay_t<F>, std::decay_t<Proj>>{f, proj};
 
@@ -682,8 +684,10 @@ namespace hpx::parallel {
                 // an iteration has the size of the comparison of copies of two
                 // elements
                 auto const size = task_size_of_iteration<ExPolicy,
-                    task_size_copied_argument_t<FwdIter, Proj>,
-                    task_size_copied_argument_t<FwdIter, Proj>>(f, first);
+                    task_size_argument_as_t<
+                        min_max_element_type<FwdIter, Proj>&, Proj>,
+                    task_size_argument_as_t<
+                        min_max_element_type<FwdIter, Proj>&, Proj>>(f, first);
                 auto f1 = max_element_iteration<std::decay_t<ExPolicy>, FwdIter,
                     std::decay_t<F>, std::decay_t<Proj>>{f, proj};
 
@@ -873,8 +877,10 @@ namespace hpx::parallel {
                     parts_iteration_factor<
                         sequential_minmax_element_t<policy_kind_t<ExPolicy>>,
                         FwdIter, std::decay_t<F>, std::decay_t<Proj>>,
-                    task_size_copied_argument_t<FwdIter, Proj>,
-                    task_size_copied_argument_t<FwdIter, Proj>>(f, first);
+                    task_size_argument_as_t<
+                        min_max_element_type<FwdIter, Proj>&, Proj>,
+                    task_size_argument_as_t<
+                        min_max_element_type<FwdIter, Proj>&, Proj>>(f, first);
                 auto f1 = minmax_element_iteration<std::decay_t<ExPolicy>,
                     FwdIter, std::decay_t<F>, std::decay_t<Proj>>{f, proj};
 
