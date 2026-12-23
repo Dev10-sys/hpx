@@ -57,6 +57,8 @@ namespace {
     constexpr task_size estimated_size =
         estimated ? task_size::nano : task_size::unknown;
 
+    using par = hpx::execution::parallel_policy;
+
     auto const increment = [](double& d) { d += 1.0; };
     auto const generic_increment = [](auto& d) { d += 1.0; };
 
@@ -66,40 +68,39 @@ namespace {
         namespace pd = hpx::parallel::detail;
 
         hpx::threads::task_size_and_time const call =
-            pd::task_size_of_call<double&>(increment);
+            pd::task_size_of_call<par, double&>(increment);
         HPX_TEST(call.size == estimated_size);
-        HPX_TEST_EQ(call.time, estimate);
+        HPX_TEST_EQ(call.time.count(), estimate.count());
 
         // a generic function is estimated for the types the algorithm
         // calls it with
         hpx::threads::task_size_and_time const generic_call =
-            pd::task_size_of_call<double&>(generic_increment);
+            pd::task_size_of_call<par, double&>(generic_increment);
         HPX_TEST(generic_call.size == estimated_size);
-        HPX_TEST_EQ(generic_call.time, estimate);
+        HPX_TEST_EQ(generic_call.time.count(), estimate.count());
 
         // an element passed through a projection has no type to estimate a
         // call with, which must not instantiate the generic function
         hpx::threads::task_size_and_time const projected =
-            pd::task_size_of_call<pd::unknown_task_size_argument>(
+            pd::task_size_of_call<par, pd::unknown_task_size_argument>(
                 generic_increment);
         HPX_TEST(projected.size == task_size::unknown);
         HPX_TEST_EQ(projected.time.count(), 0);
 
         // a size or a time given by the user wins over the estimate
-        HPX_TEST(
-            pd::task_size_of_call<double&>(hpx::large_task(increment)).size ==
-            task_size::large);
-        HPX_TEST_EQ(pd::task_size_of_call<double&>(hpx::large_task(increment))
-                        .time.count(),
-            0);
-        HPX_TEST_EQ(pd::task_size_of_call<double&>(
-                        hpx::timed_task(increment, picoseconds(250)))
-                        .time,
-            picoseconds(250));
+        hpx::threads::task_size_and_time const large =
+            pd::task_size_of_call<par, double&>(hpx::large_task(increment));
+        HPX_TEST(large.size == task_size::large);
+        HPX_TEST_EQ(large.time.count(), 0);
+
+        hpx::threads::task_size_and_time const timed =
+            pd::task_size_of_call<par, double&>(
+                hpx::timed_task(increment, picoseconds(250)));
+        HPX_TEST_EQ(timed.time.count(), 250);
 
         // a builtin operation keeps the time HPX gives its bytes
         hpx::threads::task_size_and_time const plus =
-            pd::task_size_of_call<double, double>(std::plus<>());
+            pd::task_size_of_call<par, double, double>(std::plus<>());
         HPX_TEST(plus.size == task_size::nano);
         HPX_TEST_EQ(plus.time.count(), 0);
     }
@@ -138,11 +139,15 @@ namespace {
         };
 
         namespace pd = hpx::parallel::detail;
-        HPX_TEST_EQ(pd::task_size_of_call<>(lvalue()).time, estimate);
-        HPX_TEST_EQ(pd::task_size_of_call<>(const_lvalue()).time, estimate);
-        HPX_TEST_EQ(pd::task_size_of_call<>(lvalue_noexcept()).time, estimate);
+        HPX_TEST_EQ(pd::task_size_of_call<par>(lvalue()).time.count(),
+            estimate.count());
+        HPX_TEST_EQ(pd::task_size_of_call<par>(const_lvalue()).time.count(),
+            estimate.count());
+        HPX_TEST_EQ(pd::task_size_of_call<par>(lvalue_noexcept()).time.count(),
+            estimate.count());
         HPX_TEST_EQ(
-            pd::task_size_of_call<>(const_lvalue_noexcept()).time, estimate);
+            pd::task_size_of_call<par>(const_lvalue_noexcept()).time.count(),
+            estimate.count());
     }
 
     // An estimate keeps the rest of what a function gives, such as what each
@@ -150,21 +155,33 @@ namespace {
     void test_core_cost_kept()
     {
         std::chrono::nanoseconds const cost(700);
-        hpx::threads::task_size_and_time timing;
-        timing.core_cost = cost;
+        hpx::threads::task_size_and_time given;
+        given.core_cost = cost;
 
-        auto const g = [](double& d) { d += 1.0; };
-        auto const f = hpx::threads::detail::with_task_size(g, timing);
-        auto const sized =
-            hpx::threads::detail::with_task_size_of<double&>(g, f);
+        hpx::threads::task_size_and_time const call =
+            hpx::traits::detail::with_compiler_task_time<decltype(increment),
+                double&>(given);
+        HPX_TEST(call.size == estimated_size);
+        HPX_TEST_EQ(call.time.count(), estimate.count());
+        HPX_TEST(call.core_cost == cost);
+    }
+
+    // The chunker is given a function that runs a whole chunk. The run time of
+    // one of its calls is not that of an iteration, so that a loop body
+    // without a size keeps an unknown one.
+    void test_chunk_function()
+    {
+        auto const chunk = [](double* first, std::size_t const size) {
+            std::fill_n(first, size, 1.0);
+        };
+        auto const sized = hpx::threads::detail::with_task_size_of(
+            [](std::size_t) { return std::size_t(0); }, chunk);
         using sized_type = std::decay_t<decltype(sized)>;
 
         HPX_TEST(hpx::traits::get_task_size<sized_type>::call(sized) ==
-            estimated_size);
+            task_size::unknown);
         HPX_TEST_EQ(
-            hpx::traits::get_task_time<sized_type>::call(sized), estimate);
-        HPX_TEST(
-            hpx::traits::get_task_core_cost<sized_type>::call(sized) == cost);
+            hpx::traits::get_task_time<sized_type>::call(sized).count(), 0);
     }
 
     // The size hpx::post stores in the hint of the thread
@@ -221,6 +238,46 @@ namespace {
         HPX_TEST(
             std::all_of(v.begin(), v.end(), [](double d) { return d == 2.0; }));
     }
+
+#if defined(HPX_HAVE_DATAPAR)
+    // The vectorizing policies call the function with vector packs, and with
+    // the elements that don't fill one: the compiler isn't asked for them
+    template <typename ExPolicy>
+    void test_vectorizing_policy(ExPolicy const& policy)
+    {
+        namespace pd = hpx::parallel::detail;
+
+        hpx::threads::task_size_and_time const call =
+            pd::task_size_of_call<ExPolicy, double&>(generic_increment);
+        HPX_TEST(call.size == task_size::unknown);
+        HPX_TEST_EQ(call.time.count(), 0);
+
+        // the size given by the user is still used
+        hpx::threads::task_size_and_time const nano =
+            pd::task_size_of_call<ExPolicy, double&>(
+                hpx::nano_task(generic_increment));
+        HPX_TEST(nano.size == task_size::nano);
+
+        // not a multiple of the size of a pack
+        std::vector<double> v(1001, 1.0), w(1001, 0.0);
+
+        hpx::for_each(policy, v.begin(), v.end(), generic_increment);
+        hpx::for_each_n(policy, v.begin(), v.size(), generic_increment);
+        hpx::experimental::for_loop(policy, 0, 1001, [&](auto i) {
+            for (std::size_t e = 0; e != hpx::parallel::traits::size(i); ++e)
+                v[hpx::parallel::traits::get(i, e)] += 1.0;
+        });
+        hpx::transform(policy, v.begin(), v.end(), w.begin(),
+            [](auto& d) { return d + 1.0; });
+        hpx::transform(policy, v.begin(), v.end(), w.begin(), w.begin(),
+            [](auto& d, auto& e) { return d + e; });
+        HPX_TEST(
+            std::all_of(w.begin(), w.end(), [](double d) { return d == 9.0; }));
+        HPX_TEST_EQ(hpx::count_if(policy, w.begin(), w.end(),
+                        [](auto const& d) { return d == 9.0; }),
+            static_cast<std::ptrdiff_t>(w.size()));
+    }
+#endif
 
     struct recorded
     {
@@ -313,8 +370,8 @@ namespace {
     }
 
     // The chunks of loops whose bodies have no size: 0.5 ns, two cores of
-    // 2000 iterations
-    void test_loops()
+    // 2000 iterations. Without the estimates it isn't called.
+    [[maybe_unused]] void test_loops()
     {
         std::vector<double> v(count, 0.0);
 
@@ -388,8 +445,13 @@ namespace {
         test_calls();
         test_call_operators();
         test_core_cost_kept();
+        test_chunk_function();
         test_hints();
         test_loop_variable();
+#if defined(HPX_HAVE_DATAPAR)
+        test_vectorizing_policy(hpx::execution::simd);
+        test_vectorizing_policy(hpx::execution::par_simd);
+#endif
         if constexpr (estimated)
         {
             test_loops();

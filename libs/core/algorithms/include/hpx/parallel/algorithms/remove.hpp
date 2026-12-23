@@ -339,7 +339,8 @@ namespace hpx::parallel {
                 // element
                 auto const size =
                     // (see iteration_factors::remove)
-                    task_size_of_iteration_with<void, iteration_factors::remove,
+                    task_size_of_iteration_with<ExPolicy, void,
+                        iteration_factors::remove,
                         task_size_argument_t<Iter, Proj>>(pred, first);
                 // Note: replacing the invoke() with HPX_INVOKE()
                 // below makes gcc generate errors

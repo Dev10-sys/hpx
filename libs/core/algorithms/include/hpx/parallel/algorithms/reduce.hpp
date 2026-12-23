@@ -462,7 +462,7 @@ namespace hpx::parallel {
                     using reduce_type = std::decay_t<Reduce>;
                     auto f1 = hpx::threads::detail::with_task_size(
                         reduce_iteration<ExPolicy, T, reduce_type>{r, {}},
-                        task_size_of_parts_iteration<void,
+                        task_size_of_parts_iteration<ExPolicy, void,
                             iteration_factors::reduce<T>,
                             parts_iteration_factor<
                                 sequential_reduce_t<policy_kind_t<ExPolicy>>,
@@ -489,7 +489,7 @@ namespace hpx::parallel {
                     auto f1 = hpx::threads::detail::with_task_size(
                         reduce_variant_iteration<ExPolicy, T, FwdIterB,
                             std::decay_t<Reduce>>{r},
-                        task_size_of_iteration_with<void,
+                        task_size_of_iteration_with<ExPolicy, void,
                             iteration_factors::reduce<T>, T const&,
                             std::iter_reference_t<FwdIterB>>(r, first));
 

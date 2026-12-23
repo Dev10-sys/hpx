@@ -1244,12 +1244,11 @@ namespace hpx::parallel {
         };
 
         // The iterations of a loop without induction or reduction variables
-        // over the index or iterator type IterOrR, which part_iterations
-        // passes to f, and, with HPX_COMPILER_ANNOTATIONS, the compiler is
-        // asked about (see with_task_size_of_call). A loop over a forward
-        // iterator calls f with its loop variable, an lvalue, only, and f is
-        // asked about with nothing else: a generic f may not compile for an
-        // rvalue. A range is iterated over, and is not asked about.
+        // over the index or iterator type IterOrR. With
+        // HPX_COMPILER_ANNOTATIONS they get the time the compiler estimated
+        // for a call of f (see with_task_size_of_call). The compiler is asked
+        // about a call with the loop variable, an lvalue: a generic f may not
+        // compile for an rvalue. It isn't asked about a loop over a range.
         template <typename ExPolicy, typename IterOrR, typename F>
         auto make_part_iterations(F&& f)
         {
@@ -1261,7 +1260,7 @@ namespace hpx::parallel {
             }
             else
             {
-                return with_task_size_of_call<
+                return with_task_size_of_call<ExPolicy,
                     hpx::traits::detail::local_variable<IterOrR>>(
                     HPX_MOVE(iterations), iterations.f_);
             }
