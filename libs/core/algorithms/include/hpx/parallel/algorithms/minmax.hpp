@@ -519,10 +519,11 @@ namespace hpx::parallel {
                     }
                 }
 
-                // an iteration has the size of the comparison of two elements
+                // an iteration has the size of the comparison of copies of two
+                // elements
                 auto const size = task_size_of_iteration<ExPolicy,
-                    task_size_argument_t<FwdIter, Proj>,
-                    task_size_argument_t<FwdIter, Proj>>(f, first);
+                    task_size_copied_argument_t<FwdIter, Proj>,
+                    task_size_copied_argument_t<FwdIter, Proj>>(f, first);
                 auto f1 = min_element_iteration<std::decay_t<ExPolicy>, FwdIter,
                     std::decay_t<F>, std::decay_t<Proj>>{f, proj};
 
@@ -678,10 +679,11 @@ namespace hpx::parallel {
                     }
                 }
 
-                // an iteration has the size of the comparison of two elements
+                // an iteration has the size of the comparison of copies of two
+                // elements
                 auto const size = task_size_of_iteration<ExPolicy,
-                    task_size_argument_t<FwdIter, Proj>,
-                    task_size_argument_t<FwdIter, Proj>>(f, first);
+                    task_size_copied_argument_t<FwdIter, Proj>,
+                    task_size_copied_argument_t<FwdIter, Proj>>(f, first);
                 auto f1 = max_element_iteration<std::decay_t<ExPolicy>, FwdIter,
                     std::decay_t<F>, std::decay_t<Proj>>{f, proj};
 
@@ -862,16 +864,17 @@ namespace hpx::parallel {
                     }
                 }
 
-                // an iteration has the size of the comparison of two
-                // elements (see iteration_factors::minmax_element), or that
-                // of the loop the parts run (see parts_iteration_factor)
+                // an iteration has the size of the comparison of copies of
+                // two elements (see iteration_factors::minmax_element), or
+                // that of the loop the parts run (see
+                // parts_iteration_factor)
                 auto const size = task_size_of_parts_iteration<ExPolicy, void,
                     iteration_factors::minmax_element,
                     parts_iteration_factor<
                         sequential_minmax_element_t<policy_kind_t<ExPolicy>>,
                         FwdIter, std::decay_t<F>, std::decay_t<Proj>>,
-                    task_size_argument_t<FwdIter, Proj>,
-                    task_size_argument_t<FwdIter, Proj>>(f, first);
+                    task_size_copied_argument_t<FwdIter, Proj>,
+                    task_size_copied_argument_t<FwdIter, Proj>>(f, first);
                 auto f1 = minmax_element_iteration<std::decay_t<ExPolicy>,
                     FwdIter, std::decay_t<F>, std::decay_t<Proj>>{f, proj};
 
