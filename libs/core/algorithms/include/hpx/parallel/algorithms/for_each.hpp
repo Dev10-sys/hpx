@@ -446,7 +446,7 @@ namespace hpx::parallel {
 
                 return util::foreach_partitioner<ExPolicy>::call(
                     HPX_FORWARD(ExPolicy, policy), first, count,
-                    with_task_size_of_call<
+                    with_task_size_of_call<ExPolicy,
                         task_size_argument_t<FwdIter, std::decay_t<Proj>>>(
                         HPX_MOVE(f1), f1.f_),
                     hpx::identity_v);
@@ -534,7 +534,7 @@ namespace hpx::parallel {
                 return result_t::get(util::foreach_partitioner<ExPolicy>::call(
                     HPX_FORWARD(ExPolicy, policy), first,
                     detail::distance(first, last),
-                    with_task_size_of_call<
+                    with_task_size_of_call<ExPolicy,
                         task_size_argument_t<FwdIterB, std::decay_t<Proj>>>(
                         HPX_MOVE(f1), f1.f_),
                     hpx::identity_v));
