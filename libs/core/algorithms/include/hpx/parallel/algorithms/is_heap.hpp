@@ -246,6 +246,29 @@ namespace hpx::parallel {
     // is_heap
     namespace detail {
 
+        // The chunk function of hpx::is_heap: compares the elements of a part
+        // with their parents and records the position of the first one that
+        // breaks the heap in the token. A named type, so that executors can
+        // recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+            typename Comp, typename Proj>
+        struct is_heap_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            util::cancellation_token<std::size_t> tok_;
+            Iter first_;
+            Comp comp_;
+            Proj proj_;
+
+            void operator()(
+                Iter it, std::size_t part_size, std::size_t base_idx)
+            {
+                sequential_is_heap_until<ExPolicy>(
+                    first_, base_idx, it, part_size, tok_, comp_, proj_);
+            }
+        };
+
         struct is_heap_helper
         {
             template <typename ExPolicy, typename Iter, typename Sent,
@@ -292,7 +315,7 @@ namespace hpx::parallel {
                 // an iteration has the size of the comparison of an element
                 // with its parent, or that of the loop the parts run (see
                 // parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<void,
+                auto const size = task_size_of_parts_iteration<ExPolicy, void,
                     iteration_factors::is_heap,
                     parts_iteration_factor<
                         sequential_is_heap_until_t<policy_kind_t<policy_type>>,
@@ -300,13 +323,9 @@ namespace hpx::parallel {
                     task_size_argument_t<Iter, Proj>,
                     task_size_argument_t<Iter, Proj>>(comp, first);
 
-                auto f1 = [tok, first, comp = HPX_FORWARD(Comp, comp),
-                              proj = HPX_FORWARD(Proj, proj)](Iter it,
-                              std::size_t part_size,
-                              std::size_t base_idx) mutable -> void {
-                    sequential_is_heap_until<policy_type>(
-                        first, base_idx, it, part_size, tok, comp, proj);
-                };
+                auto f1 = is_heap_iteration<policy_type, Iter,
+                    std::decay_t<Comp>, std::decay_t<Proj>>{tok, first,
+                    HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj)};
 
                 auto f2 = [tok, count](auto&&... data) mutable -> bool {
                     static_assert(sizeof...(data) < 2);
@@ -362,6 +381,28 @@ namespace hpx::parallel {
     // is_heap_until
     namespace detail {
 
+        // The chunk function of hpx::is_heap_until: compares the elements of
+        // a part with their parents and records the position of the first one
+        // that breaks the heap in the token.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+            typename Comp, typename Proj>
+        struct is_heap_until_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            util::cancellation_token<std::size_t> tok_;
+            Iter first_;
+            Comp comp_;
+            Proj proj_;
+
+            void operator()(
+                Iter it, std::size_t part_size, std::size_t base_idx)
+            {
+                sequential_is_heap_until<ExPolicy>(
+                    first_, base_idx, it, part_size, tok_, comp_, proj_);
+            }
+        };
+
         struct is_heap_until_helper
         {
             template <typename ExPolicy, typename Iter, typename Sent,
@@ -410,20 +451,16 @@ namespace hpx::parallel {
                 // an iteration has the size of the comparison of an element
                 // with its parent, or that of the loop the parts run (see
                 // parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<void,
+                auto const size = task_size_of_parts_iteration<ExPolicy, void,
                     iteration_factors::is_heap,
                     parts_iteration_factor<
                         sequential_is_heap_until_t<policy_kind_t<policy_type>>,
                         Iter, std::decay_t<Comp>, std::decay_t<Proj>>,
                     task_size_argument_t<Iter, Proj>,
                     task_size_argument_t<Iter, Proj>>(comp, first);
-                auto f1 = [tok, first, comp = HPX_FORWARD(Comp, comp),
-                              proj = HPX_FORWARD(Proj, proj)](Iter it,
-                              std::size_t part_size,
-                              std::size_t base_idx) mutable {
-                    sequential_is_heap_until<policy_type>(
-                        first, base_idx, it, part_size, tok, comp, proj);
-                };
+                auto f1 = is_heap_until_iteration<policy_type, Iter,
+                    std::decay_t<Comp>, std::decay_t<Proj>>{tok, first,
+                    HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj)};
 
                 auto f2 = [tok, second](auto&&... data) mutable -> Iter {
                     static_assert(sizeof...(data) < 2);

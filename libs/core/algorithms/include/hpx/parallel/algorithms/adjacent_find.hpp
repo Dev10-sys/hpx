@@ -159,6 +159,27 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::adjacent_find: looks for two equal
+        // adjacent elements in a part and records the position of the first
+        // match in the token. A named type, so that executors can recognize
+        // the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIter,
+            typename PredProjected, typename DifferenceType>
+        struct adjacent_find_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            PredProjected pred_projected_;
+            util::cancellation_token<DifferenceType> tok_;
+
+            void operator()(
+                ZipIter it, std::size_t part_size, std::size_t base_idx)
+            {
+                sequential_adjacent_find<ExPolicy>(
+                    base_idx, it, part_size, tok_, pred_projected_);
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent>
         struct adjacent_find : public algorithm<adjacent_find<Iter, Sent>, Iter>
         {
@@ -219,7 +240,7 @@ namespace hpx::parallel {
                 // adjacent elements, or that of the loop the parts run (see
                 // parts_iteration_factor)
                 using pred_projected_type = util::invoke_projected<Pred, Proj>;
-                auto const size = task_size_of_parts_iteration<void,
+                auto const size = task_size_of_parts_iteration<ExPolicy, void,
                     iteration_factors::adjacent_find,
                     parts_iteration_factor<
                         sequential_adjacent_find_t<policy_kind_t<policy_type>>,
@@ -229,12 +250,9 @@ namespace hpx::parallel {
                 pred_projected_type pred_projected{
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
 
-                auto f1 = [pred_projected = HPX_MOVE(pred_projected), tok](
-                              zip_iterator it, std::size_t part_size,
-                              std::size_t base_idx) mutable {
-                    sequential_adjacent_find<policy_type>(
-                        base_idx, it, part_size, tok, pred_projected);
-                };
+                auto f1 = adjacent_find_iteration<policy_type, zip_iterator,
+                    pred_projected_type, difference_type>{
+                    HPX_MOVE(pred_projected), tok};
 
                 auto f2 = [tok, first](auto&&... data) mutable -> FwdIter {
                     static_assert(sizeof...(data) < 2);

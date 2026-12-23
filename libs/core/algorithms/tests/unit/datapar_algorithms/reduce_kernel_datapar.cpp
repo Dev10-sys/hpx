@@ -184,7 +184,7 @@ template <typename ExPolicy, typename T, typename Reduce = std::plus<>,
 constexpr bool kernel = applies<ExPolicy, T, Reduce, Convert, T const*>;
 
 ///////////////////////////////////////////////////////////////////////////////
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 inline constexpr bool takes_kernel = false;
 #else
 inline constexpr bool takes_kernel = true;
@@ -501,7 +501,7 @@ void test_calls()
         a[0] - b[0]);
     HPX_TEST(sums != differences);
 
-#if defined(HPX_HAVE_DATAPAR_STD_SIMD)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD)
     // this backend applies the function to the lanes
     double sum = 0.0;
     for (double const x : a)
@@ -552,7 +552,7 @@ std::size_t elements_per_size(Convert const& conv)
         std::decay_t<Convert>>;
     auto const f =
         hpx::threads::detail::with_task_size(iteration{std::plus<>(), conv},
-            detail::task_size_of_iteration<double const&>(
+            detail::task_size_of_iteration<par_policy, double const&>(
                 conv, static_cast<double const*>(nullptr)));
     return hpx::parallel::util::detail::elements_per_task_size<par_policy,
         double const*>(f);

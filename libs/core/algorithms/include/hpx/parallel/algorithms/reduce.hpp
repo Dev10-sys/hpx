@@ -393,6 +393,32 @@ namespace hpx::parallel {
             Iter it;
         };
 
+        // The chunk function of hpx::reduce for elements that don't convert
+        // to T: reduces a part starting with its first two elements, a part
+        // of one element is returned as is. A named type, so that executors
+        // can recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename T,
+            typename FwdIterB, typename Reduce>
+        struct reduce_variant_iteration
+        {
+            using execution_policy_type = std::decay_t<ExPolicy>;
+
+            Reduce r_;
+
+            std::variant<T, reduce_single_element<FwdIterB>> operator()(
+                FwdIterB part_begin, std::size_t part_size)
+            {
+                if (part_size == 1)
+                {
+                    return reduce_single_element<FwdIterB>{part_begin};
+                }
+
+                T val = HPX_INVOKE(r_, *part_begin, *std::next(part_begin));
+                return detail::sequential_reduce<ExPolicy>(
+                    std::next(part_begin, 2), part_size - 2, HPX_MOVE(val), r_);
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename T>
         struct reduce : public algorithm<reduce<T>, T>
         {
@@ -436,7 +462,7 @@ namespace hpx::parallel {
                     using reduce_type = std::decay_t<Reduce>;
                     auto f1 = hpx::threads::detail::with_task_size(
                         reduce_iteration<ExPolicy, T, reduce_type>{r, {}},
-                        task_size_of_parts_iteration<void,
+                        task_size_of_parts_iteration<ExPolicy, void,
                             iteration_factors::reduce<T>,
                             parts_iteration_factor<
                                 sequential_reduce_t<policy_kind_t<ExPolicy>>,
@@ -461,20 +487,9 @@ namespace hpx::parallel {
                     using part_result = std::variant<T, single_element>;
 
                     auto f1 = hpx::threads::detail::with_task_size(
-                        [r](FwdIterB part_begin,
-                            std::size_t part_size) mutable -> part_result {
-                            if (part_size == 1)
-                            {
-                                return single_element{part_begin};
-                            }
-
-                            T val = HPX_INVOKE(
-                                r, *part_begin, *std::next(part_begin));
-                            return detail::sequential_reduce<ExPolicy>(
-                                std::next(part_begin, 2), part_size - 2,
-                                HPX_MOVE(val), r);
-                        },
-                        task_size_of_iteration_with<void,
+                        reduce_variant_iteration<ExPolicy, T, FwdIterB,
+                            std::decay_t<Reduce>>{r},
+                        task_size_of_iteration_with<ExPolicy, void,
                             iteration_factors::reduce<T>, T const&,
                             std::iter_reference_t<FwdIterB>>(r, first));
 
